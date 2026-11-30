@@ -644,6 +644,8 @@ classdef SingleCell
         function cloudSpotSimParams = genCloudSpotSimParams(obj, brightStDevs, globalBrightTh, globalSingleInt, removeLikelyDups, appliedThreshold)
             cloudSpotSimParams = RNASim.genSpotGroupGenParamStruct();
 
+            %TODO: zgw
+
             %Get stats from spots
             if ~isempty(obj.spotTable)
                 %Filter out dim/dup spots as requested
@@ -664,7 +666,7 @@ classdef SingleCell
                 cloudSpotSimParams.spotZFits = localFits;
 
                 spotints = localTable{:, 'TotFitInt'};
-                cloudSpotSimParams.meanPeak = mean(spotints, 'all', 'omitnan');
+                cloudSpotSimParams.meanPeak = mean(spotints, 'all', 'omitnan'); %TODO Include singles only
                 cloudSpotSimParams.stdPeak = std(spotints, 0, 'all', 'omitnan');
                 if spotCount > 2
                     cloudSpotSimParams.brightnessThreshold = cloudSpotSimParams.meanPeak + (brightStDevs * cloudSpotSimParams.stdPeak);

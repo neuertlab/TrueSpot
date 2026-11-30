@@ -35,12 +35,27 @@ classdef RNASim
 
             %Misc
             paramStruct.randomSeed = NaN;
+            paramStruct.zAdj = 1.0;
+            paramStruct.simMaskCutoff = 0.5;
         end
 
         %----------------------------- Spot Image Gen -----------------------------
 
         %%
+        function rad_mask = genRadiusMask(dims, center, rad, zxRatio)
+            [XX,YY,ZZ] = meshgrid(1:1:dims.x,1:1:dims.y,1:1:dims.z);
+
+            x_factor = (XX - center.x).^2;
+            y_factor = (YY - center.y).^2;
+            z_factor = ((ZZ - center.z) .* zxRatio) .^2;
+
+            dist3 = sqrt(x_factor + y_factor + z_factor);
+            rad_mask = (dist3 <= rad);
+        end
+
+        %%
         function gauss_spot = generateGaussian2D(xdim, ydim, mu_x, mu_y, w_x, w_y, peak)
+            %For this function, mu parameters are ZERO-BASED
             [XX,YY] = meshgrid(1:1:xdim,1:1:ydim);
             
             x_factor = (XX - mu_x - 1).^2;
@@ -53,6 +68,7 @@ classdef RNASim
 
         %%
         function gauss_spot = generateGaussian3D(xdim, ydim, zdim, mu_x, mu_y, mu_z, w_x, w_y, w_z, peak)
+            %For this function, mu parameters are ZERO-BASED
             [XX,YY,ZZ] = meshgrid(1:1:xdim,1:1:ydim,1:1:zdim);
             
             x_factor = (XX - mu_x - 1).^2;
@@ -66,25 +82,202 @@ classdef RNASim
         end
 
         %%
-        function imageOut = addSimSpotToImage(simSpot, imageIn, c_x, c_y, c_z)
-            %TODO
+        function imageOut = addSimSpotToImage(simSpot, imageIn, c_x, c_y, c_z, sCoord)
+            if nargin < 6; sCoord = []; end
+           
+            sX = size(simSpot, 2);
+            sY = size(simSpot, 1);
+            sZ = size(simSpot, 3);
+
+            if isempty(sCoord)
+                %Assumes center
+                sCoord = struct();
+                sCoord.x = floor(sX ./ 2) + 1;
+                sCoord.y = floor(sY ./ 2) + 1;
+                sCoord.z = floor(sZ ./ 2) + 1;
+            end
+
+            iCoord = struct('x', c_x, 'y', c_y, 'z', c_z);
+            imageOut = ImageUtils.addDataInto(imageIn, simSpot, iCoord, sCoord);
         end
 
         %%
-        function [genSpotTable, simData] = reconCloudSpots(cloudMask, cloudData, spotGenParams)
+        function maskOut = addSimMaskToImage(simMask, maskIn, c_x, c_y, c_z, sCoord)
+            if nargin < 6; sCoord = []; end
+           
+            sX = size(simMask, 2);
+            sY = size(simMask, 1);
+            sZ = size(simMask, 3);
+
+            if isempty(sCoord)
+                %Assumes center
+                sCoord = struct();
+                sCoord.x = floor(sX ./ 2) + 1;
+                sCoord.y = floor(sY ./ 2) + 1;
+                sCoord.z = floor(sZ ./ 2) + 1;
+            end
+
+            iCoord = struct('x', c_x, 'y', c_y, 'z', c_z);
+            maskOut = ImageUtils.orDataInto(maskIn, simMask, iCoord, sCoord);
+        end
+
+        %----------------------------- Cloud reconstruction -----------------------------
+
+        %%
+        function [genSpotTable, simData, simMask] = reconCloudSpots_internal_renderSingleKnown(spotGenParams, cloudSpots, cloudFits, i, spotPos, genSpotTable, simData, simMask)
+            spotFits = cloudFits{i};
+            xy_rad = floor(cloudSpots{i, 'xFWHM'} .* 2);
+            sim_spot = RNASpot.generateSimSpotFromFit_Table(cloudSpots, i, spotFits, xy_rad);
+
+            c_x = cloudSpots{i, 'xinit'};
+            c_y = cloudSpots{i, 'yinit'};
+            c_z = cloudSpots{i, 'zinit'};
+            simData = RNASim.addSimSpotToImage(sim_spot, simData, c_x, c_y, c_z);
+            clear xy_rad
+
+            genSpotTable{spotPos, 'xinit'} = c_x;
+            genSpotTable{spotPos, 'yinit'} = c_y;
+            genSpotTable{spotPos, 'zinit'} = c_z;
+            genSpotTable{spotPos, 'xgw'} = cloudSpots{i, 'xgw'};
+            genSpotTable{spotPos, 'ygw'} = cloudSpots{i, 'ygw'};
+
+            %center_d is ideally subpixel - pull from fits.
+            midfit = spotFits(3);
+            genSpotTable{spotPos, 'center_x'} = midfit.mu1;
+            genSpotTable{spotPos, 'center_y'} = midfit.mu2;
+            genSpotTable{spotPos, 'center_z'} = cloudSpots{i, 'zrel'} - 3 + c_z;
+            
+            %Trim z fits, if needed.
+            spotFits = RNASpot.trimFitStack(c_z, Z, spotFits);
+
+            %calculate zgw
+            [zgw, A] = RNASpot.adjustZFitParams(spotGenParams.zAdj, spotFits);
+            genSpotTable{spotPos, 'zgw'} = zgw;
+            genSpotTable{spotPos, 'amplitude'} = A;
+
+            %SimMask
+            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, c_x, c_y, c_z);
+        end
+
+        %%
+        function [genSpotTable, simData, simMask] = reconCloudSpots_internal_renderKnownMultiInit(spotGenParams, cloudSpots, cloudFits, i, spotPos, genSpotTable, simData, simMask)
+            A = normrnd(spotGenParams.meanPeak, spotGenParams.stdPeak, 1);
+            xgw = normrnd(spotGenParams.gwMeanX, spotGenParams.gwStdX, 1);
+            ygw = normrnd(spotGenParams.gwMeanY, spotGenParams.gwStdY, 1);
+            zgw = ((xgw + ygw) ./ 2 ).* spotGenParams.zAdj;
+
+            i_x = genSpotTable{spotPos, 'xinit'};
+            i_y = genSpotTable{spotPos, 'yinit'};
+            i_z = genSpotTable{spotPos, 'zinit'};
+
+            genSpotTable{spotPos, 'xinit'} = i_x;
+            genSpotTable{spotPos, 'yinit'} = i_y;
+            genSpotTable{spotPos, 'zinit'} = i_z;
+            genSpotTable{spotPos, 'xgw'} = xgw;
+            genSpotTable{spotPos, 'ygw'} = ygw;
+            genSpotTable{spotPos, 'zgw'} = zgw;
+            genSpotTable{spotPos, 'amplitude'} = A;
+
+            %center_d is ideally subpixel - pull from fits.
+            spotFits = cloudFits{i};
+            midfit = spotFits(3);
+            genSpotTable{spotPos, 'center_x'} = midfit.mu1;
+            genSpotTable{spotPos, 'center_y'} = midfit.mu2;
+            genSpotTable{spotPos, 'center_z'} = cloudSpots{i, 'zrel'} - 3 + i_z;
+
+            c_x = genSpotTable{spotPos, 'center_x'};
+            c_y = genSpotTable{spotPos, 'center_y'};
+            c_z = genSpotTable{spotPos, 'center_z'};
+
+            xyrad = ceil(RNAUtils.gw2fwhm(xgw)) + 2;
+            zrad = ceil(RNAUtils.gw2fwhm(zgw)) + 1;
+            xydim = (xyrad .* 2) + 1;
+            zdim = (zrad .* 2) + 1;
+
+            %Mu parameters must be ZERO based
+            mu_x = (c_x - i_x) + xyrad;
+            mu_y = (c_y - i_y) + xyrad;
+            mu_z = (c_z - i_z) + zrad;
+            sim_spot = RNASim.generateGaussian3D(xydim, xydim, zdim, mu_x, mu_y, mu_z, xgw, ygw, zgw, A);
+            simData = RNASim.addSimSpotToImage(sim_spot, simData, i_x, i_y, i_z);
+
+            %SimMask
+            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
+        end
+
+        %%
+        function [genSpotTable, simData, simMask] = reconCloudSpots_internal_genNewSpotAt(spotGenParams, center, spotPos, genSpotTable, simData, simMask)
+            A = normrnd(spotGenParams.meanPeak, spotGenParams.stdPeak, 1);
+            xgw = normrnd(spotGenParams.gwMeanX, spotGenParams.gwStdX, 1);
+            ygw = normrnd(spotGenParams.gwMeanY, spotGenParams.gwStdY, 1);
+            zgw = ((xgw + ygw) ./ 2 ).* spotGenParams.zAdj;
+
+            i_x = round(center.x);
+            i_y = round(center.y);
+            i_z = round(center.z);
+
+            genSpotTable{spotPos, 'xinit'} = i_x;
+            genSpotTable{spotPos, 'yinit'} = i_y;
+            genSpotTable{spotPos, 'zinit'} = i_z;
+            genSpotTable{spotPos, 'xgw'} = xgw;
+            genSpotTable{spotPos, 'ygw'} = ygw;
+            genSpotTable{spotPos, 'zgw'} = zgw;
+            genSpotTable{spotPos, 'amplitude'} = A;
+
+            genSpotTable{spotPos, 'center_x'} = center.x;
+            genSpotTable{spotPos, 'center_y'} = center.y;
+            genSpotTable{spotPos, 'center_z'} = center.z;
+
+            xyrad = ceil(RNAUtils.gw2fwhm(xgw)) + 2;
+            zrad = ceil(RNAUtils.gw2fwhm(zgw)) + 1;
+            xydim = (xyrad .* 2) + 1;
+            zdim = (zrad .* 2) + 1;
+
+            %Mu parameters must be ZERO based
+            mu_x = (center.x - i_x) + xyrad;
+            mu_y = (center.y - i_y) + xyrad;
+            mu_z = (center.z - i_z) + zrad;
+            sim_spot = RNASim.generateGaussian3D(xydim, xydim, zdim, mu_x, mu_y, mu_z, xgw, ygw, zgw, A);
+            simData = RNASim.addSimSpotToImage(sim_spot, simData, i_x, i_y, i_z);
+
+            %SimMask
+            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
+        end
+
+        %%
+        function diff = reconCloudSpots_internal_genDiffImage(simData, cloudData, cloudMask)
+            cloudData(~cloudMask) = 0;
+            simData(~cloudMask) = 0;
+            diff_raw = cloudData - simData;
+            diff = RNA_Threshold_Common.applyGaussianFilter(diff_raw, 5, 2, 2);
+        end
+
+        %%
+        function [genSpotTable, simData, simMask] = reconCloudSpots(cloudMask, cloudData, spotGenParams)
             genSpotTable = table.empty();
             if isempty(spotGenParams); return; end
 
             X = size(cloudMask, 2);
             Y = size(cloudMask, 1);
             Z = size(cloudMask, 3);
+            cdims = struct('x', X, 'y', Y, 'z', Z);
+
+            %Reset RNG
+            if ~isnan(spotGenParams.randomSeed)
+                rng(spotGenParams.randomSeed);
+            else
+                rng('default');
+            end
 
             %Prep output
             simData = zeros(Y,X,Z);
-            %simMask = false(Y,X,Z);
+            simMask = false(Y,X,Z);
 
-            varNames = {'center_x', 'center_y', 'center_z', 'xgw', 'ygw', 'zgw', 'amplitude'};
-            varTypes = {'single', 'single', 'single', 'single', 'single', 'single', 'single'};
+            varNames = {'xinit', 'yinit', 'zinit', 'center_x', 'center_y', 'center_z', 'xgw', 'ygw', 'zgw', 'amplitude'};
+            varTypes = {'int32', 'int32', 'int32', 'single', 'single', 'single', 'single', 'single', 'single', 'single'};
 
             table_size = [spotGenParams.spotCount size(varNames,2)];
             genSpotTable = table('Size', table_size, 'VariableTypes', varTypes, 'VariableNames', varNames);
@@ -112,29 +305,79 @@ classdef RNASim
                     for i = 1:csCount
                         %Determine how many sub-spots
                         sint = spotGenParams.spotTable{:, 'TotFitInt'};
-                        if (sint > paramStruct.brightnessThreshold)
+                        if (sint > spotGenParams.brightnessThreshold)
                             %Split into multiple
-                            %TODO
-                        else
-                            %Render as single as-is
-                            xy_rad = floor(cloudSpots{i, 'xFWHM'} .* 2);
-                            sim_spot = RNASpot.generateSimSpotFromFit_Table(cloudSpots, i, cloudFits{i}, xy_rad);
-
                             c_x = cloudSpots{i, 'xinit'};
                             c_y = cloudSpots{i, 'yinit'};
                             c_z = cloudSpots{i, 'zinit'};
-                            simData = RNASim.addSimSpotToImage(sim_spot, simData, c_x, c_y, c_z);
-                            clear xy_rad sim_spot
+                            ctrStruct = struct('x', c_x, 'y', c_y, 'z', c_z);
+                            radMask = RNASim.genRadiusMask(cdims, ctrStruct, cloudSpots{i, 'xFWHM'} + 1, spotGenParams.zAdj);
+                            pixPool = cloudData;
+                            pixPool(~radMask) = 0;
 
-                            %TODO
-                            genSpotTable{spotPos, 'center_x'} = c_x;
-                            genSpotTable{spotPos, 'center_y'} = c_y;
-                            genSpotTable{spotPos, 'center_z'} = c_z;
-                            genSpotTable{spotPos, 'xgw'} = cloudSpots{i, 'xgw'};
-                            genSpotTable{spotPos, 'ygw'} = cloudSpots{i, 'ygw'};
-                            %TODO - calculate zgw
-
+                            subSpotCount = ceil(sint ./ spotGenParams.singleIntensity);
+                            pixPool(c_y, c_x, c_z) = 0;
                             clear c_x c_y c_z
+                            %Do initial
+                            [genSpotTable, simData, simMask] = ...
+                                RNASim.reconCloudSpots_internal_renderKnownMultiInit(spotGenParams, cloudSpots, cloudFits, i, spotPos, genSpotTable, simData, simMask);
+                            remainingSpots = remainingSpots - 1;
+                            seedIndex = spotPos;
+                            spotPos = spotPos + 1;
+                            subSpotCount = subSpotCount - 1;
+
+                            %Then do the rest, each time seeding near
+                            %brightest voxel left within the radius of
+                            %original init position
+                            %If none left, be random.
+                            while(subSpotCount > 0)
+                                if nnz(pixPool) > 0
+                                    [~, mxidx] = max(pixPool, [], 'all', 'omitnan');
+                                    %Convert back to 3d coords
+                                    [c_y, c_x, c_z] = ind2sub(mxidx);
+                                    clear mxidx
+
+                                    %Add subpixel jitter
+                                    r = rand(1, 3) - 0.5;
+                                    ctrStruct.x = c_x + r(1);
+                                    ctrStruct.y = c_y + r(2);
+                                    ctrStruct.z = c_z + (r(3) .* (1 ./ spotGenParams.zAdj));
+                                else
+                                    %Use the init spot as a probability for
+                                    %picking a new center
+                                    sig_x = genSpotTable{seedIndex, 'xgw'};
+                                    sig_y = genSpotTable{seedIndex, 'ygw'};
+                                    sig_z = genSpotTable{seedIndex, 'zgw'};
+
+                                    ctrStruct.x = normrnd(cloudSpots{i, 'xinit'}, sig_x, 1);
+                                    ctrStruct.y = normrnd(cloudSpots{i, 'yinit'}, sig_y, 1);
+                                    ctrStruct.z = normrnd(cloudSpots{i, 'zinit'}, sig_z, 1);
+
+                                    c_x = RNAUtils.roundAndClamp(ctrStruct.x, 1, X);
+                                    c_y = RNAUtils.roundAndClamp(ctrStruct.y, 1, Y);
+                                    c_z = RNAUtils.roundAndClamp(ctrStruct.z, 1, Z);
+
+                                    clear sig_x sig_y sig_z
+                                end
+                                %Generate
+                                [genSpotTable, simData, simMask]...
+                                    = RNASim.reconCloudSpots_internal_genNewSpotAt(spotGenParams, ctrStruct, spotPos, genSpotTable, simData, simMask);
+
+                                %Mark as used
+                                pixPool(c_y, c_x, c_z) = 0;
+                                clear c_x c_y c_z
+
+                                spotPos = spotPos + 1;
+                                subSpotCount = subSpotCount - 1;
+                                remainingSpots = remainingSpots - 1;
+                            end
+
+                            clear subSpotCount radMask ctrStruct pixPool
+                            clear seedIndex
+                        else
+                            %Render as single as-is
+                            [genSpotTable, simData, simMask] = RNASim.reconCloudSpots_internal_renderSingleKnown( ...
+                                spotGenParams, cloudSpots, cloudFits, i, spotPos, genSpotTable, simData, simMask);
 
                             remainingSpots = remainingSpots - 1;
                             spotPos = spotPos + 1;
@@ -146,7 +389,31 @@ classdef RNASim
                 clear inCloud
             end
 
-            %TODO
+            %Fill in cloud
+            %Pick seed points by using the highest value in the smoothed difference between the sim image
+            %and raw image within the cloud mask. 
+            while (remainingSpots > 0)
+                diff = RNASim.reconCloudSpots_internal_genDiffImage(simData, cloudData, cloudMask);
+
+                [~, mxidx] = max(diff, [], 'all', 'omitnan');
+                %Convert back to 3d coords
+                [c_y, c_x, c_z] = ind2sub(mxidx);
+                clear mxidx
+
+                %Add subpixel jitter
+                r = rand(1, 3) - 0.5;
+                ctrStruct.x = c_x + r(1);
+                ctrStruct.y = c_y + r(2);
+                ctrStruct.z = c_z + (r(3) .* (1 ./ spotGenParams.zAdj));
+
+                [genSpotTable, simData, simMask]...
+                    = RNASim.reconCloudSpots_internal_genNewSpotAt(spotGenParams, ctrStruct, spotPos, genSpotTable, simData, simMask);
+
+                spotPos = spotPos + 1;
+                remainingSpots = remainingSpots - 1;
+                
+                clear diff
+            end
         end
 
     end

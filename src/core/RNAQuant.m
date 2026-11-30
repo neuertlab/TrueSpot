@@ -13,8 +13,6 @@
 %   1.1.1 | 22.12.12
 %       Round 2 debugging. Fixed parallel, tweaked some cloud stuff.
 
-%TODO (26/11/12): In quant count function(s), filter out dimmer clouds
-
 classdef RNAQuant
     
     %%

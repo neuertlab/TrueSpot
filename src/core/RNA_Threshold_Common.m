@@ -2231,6 +2231,7 @@ classdef RNA_Threshold_Common
             %bytes instead of 2GiB maybe that'll help?
         end
 
+        %%
         function spotsrun = cullRunThresholds(spotsrun, max_size)
             spotsrun = spotsrun.deleteSavedZTrimmedTables();
             %Samples

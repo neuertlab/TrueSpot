@@ -91,10 +91,10 @@ classdef RNASpot
     end
     
     methods (Static)
-        
+
         %%
         function [spot_mask, gaussian] = genSpotMask(dims, xw, yw, zw, gthresh)
-            if nargin < 5; gthresh = 0.25; end
+            if nargin < 5; gthresh = 0.45; end
 
             spot_mask = false(dims);
             X = size(spot_mask, 2);
@@ -106,7 +106,7 @@ classdef RNASpot
             mu_z = floor(Z./2);
 
             gaussian = RNAUtils.generateGaussian3D(X, Y, Z, mu_x, mu_y, mu_z, xw, yw, zw, 1.0);
-            spot_mask = (gaussian >= 0.45);
+            spot_mask = (gaussian >= gthresh);
         end
 
         %%
@@ -136,6 +136,20 @@ classdef RNASpot
                 sim_spot(:,:,1) = RNAUtils.generateGaussian2D(...
                         xydim, xydim, mu1, mu2, ...
                         spotTable{row, 'xgw'}, spotTable{row, 'ygw'}, spotTable{row, 'expMInt'});
+            end
+        end
+
+        %%
+        function gfit_slices_trimmed = trimFitStack(z_coord, z_max, gfit_slices)
+            gfit_slices_trimmed = gfit_slices;
+            if (z_coord < 3)
+                trimZLo = 3 - z_coord;
+                gfit_slices_trimmed = gfit_slices_trimmed((trimZLo+1):5);
+            end
+            if (z_coord > (z_max - 2))
+                trimZHi = z_coord - (z_max-2);
+                topZ = size(gfit_slices_trimmed, 3) - trimZHi;
+                gfit_slices_trimmed = gfit_slices_trimmed(1:topZ);
             end
         end
 

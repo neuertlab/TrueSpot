@@ -132,50 +132,20 @@ classdef RNAUtils
         
         %%
         function [d_min, d_max, dtrim_lo, dtrim_hi, needs_trim] = getDimSpotIsolationParams(d_coord, max_d, rad)
-            d_coord = int32(d_coord);
-            max_d = int32(max_d);
-            rad = int32(rad);
-            
-            d_min = d_coord - rad; d_max = d_coord + rad;
-            dtrim_lo = max((1 - d_min), 0);
-            dtrim_hi = max(d_max - max_d,0);
-            d_min = max(d_min, 1);
-            d_max = min(d_max, max_d);
-            needs_trim = isscalar(d_coord) & (dtrim_lo > 0 | dtrim_hi > 0);
+            %Moved guts to ImageUtils. Retained here for compatibility.
+            [d_min, d_max, dtrim_lo, dtrim_hi, needs_trim] = ImageUtils.getDimSpotIsolationParams(d_coord, max_d, rad);
         end
         
         %%
         function spot_data = isolateSpotData2D(src_img, x, y, xrad, yrad)
-            Y = size(src_img,1);
-            X = size(src_img,2);
-            
-            [x_min, x_max, xtrim_lo, xtrim_hi, ~] = RNAUtils.getDimSpotIsolationParams(x, X, xrad);
-            [y_min, y_max, ytrim_lo, ytrim_hi, ~] = RNAUtils.getDimSpotIsolationParams(y, Y, yrad);
-            
-            xdim = (xrad * 2) + 1;
-            ydim = (yrad * 2) + 1;
-            
-            spot_data = zeros(ydim, xdim);
-            spot_data(ytrim_lo+1:ydim-ytrim_hi, xtrim_lo+1:xdim-xtrim_hi) = ...
-                src_img(y_min:y_max, x_min:x_max);
+            %Moved guts to ImageUtils. Retained here for compatibility.
+            spot_data = ImageUtils.isolateSpotData2D(src_img, x, y, xrad, yrad);
         end
         
         %%
         function spot_data = isolateSpotData(src_img, x, y, z, xyrad, zrad)
-            Y = size(src_img,1);
-            X = size(src_img,2);
-            Z = size(src_img,3);
-            
-            [x_min, x_max, xtrim_lo, xtrim_hi, ~] = RNAUtils.getDimSpotIsolationParams(x, X, xyrad);
-            [y_min, y_max, ytrim_lo, ytrim_hi, ~] = RNAUtils.getDimSpotIsolationParams(y, Y, xyrad);
-            [z_min, z_max, ztrim_lo, ztrim_hi, ~] = RNAUtils.getDimSpotIsolationParams(z, Z, zrad);
-            
-            xydim = (xyrad * 2) + 1;
-            zdim = (zrad * 2) + 1;
-            
-            spot_data = zeros(xydim, xydim, zdim);
-            spot_data(ytrim_lo+1:xydim-ytrim_hi, xtrim_lo+1:xydim-xtrim_hi, ztrim_lo+1:zdim-ztrim_hi) = ...
-                src_img(y_min:y_max, x_min:x_max, z_min:z_max);
+            %Moved guts to ImageUtils. Retained here for compatibility.
+            spot_data = ImageUtils.isolateSpotData(src_img, x, y, z, xyrad, zrad);
         end
 
         %%
@@ -188,6 +158,23 @@ classdef RNAUtils
         function gauss_spot = generateGaussian3D(xdim, ydim, zdim, mu_x, mu_y, mu_z, w_x, w_y, w_z, peak)
             %Moved to RNASim. Version here retained for compatibility
             gauss_spot = RNASim.generateGaussian3D(xdim, ydim, zdim, mu_x, mu_y, mu_z, w_x, w_y, w_z, peak);
+        end
+
+        %%
+        function fwhm = gw2fwhm(gw)
+            fwhm = 2 * sqrt(2 * log(2)) .* gw;
+        end
+
+        %%
+        function gw = fwhm2gw(fwhm)
+            gw = fwhm ./ (2 * sqrt(2 * log(2)));
+        end
+
+        %%
+        function val = roundAndClamp(val, minVal, maxVal)
+            val = round(val);
+            if val < minVal; val = minVal; end
+            if val > maxVal; val = maxVal; end
         end
         
         %%
