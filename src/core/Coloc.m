@@ -7,6 +7,8 @@ classdef Coloc
 
         %----------------------------- Puncta Methods -----------------------------
 
+        
+
         %----------------------------- Raw Intensity Methods -----------------------------
 
         %%
@@ -15,6 +17,9 @@ classdef Coloc
             resStruct.slope = NaN;
             resStruct.icept = NaN;
             resStruct.rsq = NaN;
+
+            resStruct.rsqRaw = [];
+            resStruct.coeffRaw = table.empty();
         end
 
         %%
@@ -53,6 +58,8 @@ classdef Coloc
             chStruct.channelId = 0;
             chStruct.climMin = NaN;
             chStruct.climMax = NaN;
+            chStruct.smclimMin = NaN;
+            chStruct.smclimMax = NaN;
             %chStruct.bkgLevel = NaN;
             %chStruct.bkgLevelSmooth = NaN;
         end
@@ -69,12 +76,14 @@ classdef Coloc
 
         %%
         function lmStruct = coloc_internal_lmobj2resstruct(linmdl, lmStruct)
-            %!!!!!!!!!!! TODO
             if isempty(lmStruct)
                 lmStruct = genLMResultsStruct();
             end
-            %lmStruct.Coefficients = linmdl.Coefficients;
-            %lmStruct.Rsquared = linmdl.Rsquared;
+            lmStruct.coeffRaw = linmdl.Coefficients;
+            lmStruct.rsqRaw = linmdl.Rsquared;
+            lmStruct.slope = linmdl.Coefficients{'x1', 'Estimate'};
+            lmStruct.icept = linmdl.Coefficients{'(Intercept)', 'Estimate'};
+            lmStruct.rsq = linmdl.Rsquared.Adjusted;
         end
 
         %%
@@ -128,8 +137,9 @@ classdef Coloc
         end
 
         %%
-        function [globalRes, cellRes] = coloc_internal_doICLMOnScaledData(redDatScaled, greenDatScaled, cellMask, nucMask, paramInfo)
-           
+        function [globalRes, cellRes] = coloc_internal_doICLMOnScaledData(redDatScaled, greenDatScaled, cellMask, nucMask, paramInfo, cclip)
+            if nargin < 6; cclip = false; end
+
             cellCount = max(cellMask, [], 'all', 'omitnan');
             globalRes = Coloc.genICLMResultsStruct();
             cellRes(cellCount) = Coloc.genICLMResultsStruct();
@@ -145,9 +155,17 @@ classdef Coloc
             cnMask = and(cAnyMask, nucMask);
             rr = redDatScaled(ccMask)';
             gg = greenDatScaled(ccMask)';
+            if cclip
+                rr = rr(rr < 1.0); rr = rr(rr > 0.0);
+                gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+            end
             globalRes.cyto = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, globalRes.cyto);
             rr = redDatScaled(cnMask)';
             gg = greenDatScaled(cnMask)';
+            if cclip
+                rr = rr(rr < 1.0); rr = rr(rr > 0.0);
+                gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+            end
             globalRes.nuc = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, globalRes.nuc);
 
             %Per cell
@@ -159,9 +177,17 @@ classdef Coloc
                 cnMask = and(cMask, nucMask);
                 rr = redDatScaled(ccMask)';
                 gg = greenDatScaled(ccMask)';
+                if cclip
+                    rr = rr(rr < 1.0); rr = rr(rr > 0.0);
+                    gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                end
                 thisCellRes.cyto = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, thisCellRes.cyto);
                 rr = redDatScaled(cnMask)';
                 gg = greenDatScaled(cnMask)';
+                if cclip
+                    rr = rr(rr < 1.0); rr = rr(rr > 0.0);
+                    gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                end
                 thisCellRes.nuc = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, thisCellRes.nuc);
 
                 cellRes(c) = thisCellRes;
@@ -175,6 +201,10 @@ classdef Coloc
             if isempty(paramInfo)
                 paramInfo = Coloc.genICParamsStruct();
             end
+
+            cellCount = max(cellMask, [], 'all', 'omitnan');
+            globalRes = Coloc.genICResultsStruct();
+            cellRes(cellCount) = Coloc.genICResultsStruct();
 
             [paramInfo.chRed.climMin, paramInfo.chRed.climMax] = ImageUtils.autoPickRawContrastRange(chDatRed);
             [paramInfo.chGreen.climMin, paramInfo.chGreen.climMax] = ImageUtils.autoPickRawContrastRange(chDatGreen);
@@ -190,14 +220,54 @@ classdef Coloc
             %Rescale channels to 0-1 (ignore contrast clipping initially)
             chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chDatRed);
             chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chDatGreen);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo);
+            globalRes.lmRaw = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmRaw = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
 
-            
-            %TODO
+            %Contrast clip
+            chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chDatRed, paramInfo.chRed.climMin, paramInfo.chRed.climMax);
+            chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chDatGreen, paramInfo.chGreen.climMin, paramInfo.chGreen.climMax);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true);
+            globalRes.lmRawCLim = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmRawCLim = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
 
             %Apply smoothing filter and repeat
-            
-            
+            chnbkg_r = RNAUtils.applyLocalBackgroundFilter(chDatRed);
+            chnbkg_g = RNAUtils.applyLocalBackgroundFilter(chDatGreen);
+            [paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_r);
+            [paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_g);
 
+            chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_r);
+            chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_g);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo);
+            globalRes.lmSmooth = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmSmooth = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
+
+            chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_r, paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax);
+            chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_g, paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true);
+            globalRes.lmSmoothCLim = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmSmoothCLim = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
         end
         
     end

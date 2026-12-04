@@ -2,8 +2,6 @@
 %%
 classdef SingleCell
 
-    %TODO Anything that used the spots field needs to be updated!
-    
     %%
     properties
         
@@ -641,10 +639,15 @@ classdef SingleCell
         end
 
         %%
-        function cloudSpotSimParams = genCloudSpotSimParams(obj, brightStDevs, globalBrightTh, globalSingleInt, removeLikelyDups, appliedThreshold)
-            cloudSpotSimParams = RNASim.genSpotGroupGenParamStruct();
+        function cloudSpotSimParams = getCloudSpotSimParams(obj, brightStDevs, globalBrightTh, globalSingleInt, removeLikelyDups, appliedThreshold, cloudSpotSimParams)
+            if nargin < 7; cloudSpotSimParams = []; end
 
-            %TODO: zgw
+            if isempty(cloudSpotSimParams)
+                cloudSpotSimParams = RNASim.genSpotGroupGenParamStruct();
+            end
+
+            cloudSpotSimParams.globalBrightTh = globalBrightTh;
+            cloudSpotSimParams.globalSingleInt = globalSingleInt;
 
             %Get stats from spots
             if ~isempty(obj.spotTable)
@@ -666,10 +669,10 @@ classdef SingleCell
                 cloudSpotSimParams.spotZFits = localFits;
 
                 spotints = localTable{:, 'TotFitInt'};
-                cloudSpotSimParams.meanPeak = mean(spotints, 'all', 'omitnan'); %TODO Include singles only
-                cloudSpotSimParams.stdPeak = std(spotints, 0, 'all', 'omitnan');
+                allMean = mean(spotints, 'all', 'omitnan');
+                allStd = std(spotints, 0, 'all', 'omitnan');
                 if spotCount > 2
-                    cloudSpotSimParams.brightnessThreshold = cloudSpotSimParams.meanPeak + (brightStDevs * cloudSpotSimParams.stdPeak);
+                    cloudSpotSimParams.brightnessThreshold = allMean + (brightStDevs * allStd);
                 else
                     cloudSpotSimParams.brightnessThreshold = globalBrightTh;
                 end
@@ -679,9 +682,15 @@ classdef SingleCell
                 if normCount > 0
                     normSpots = spotints(~isTooBright);
                     cloudSpotSimParams.singleIntensity = median(normSpots, 'all', 'omitnan');
+
+                    cloudSpotSimParams.meanPeak = mean(normSpots, 'all', 'omitnan');
+                    cloudSpotSimParams.stdPeak = std(normSpots, 0, 'all', 'omitnan');
                     clear normSpots
                 else
                     cloudSpotSimParams.singleIntensity = globalSingleInt;
+                    
+                    cloudSpotSimParams.meanPeak = allMean;
+                    cloudSpotSimParams.stdPeak = allStd;
                 end
 
                 xgw = localTable{:, 'xgw'};

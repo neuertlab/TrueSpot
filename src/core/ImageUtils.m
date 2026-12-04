@@ -32,7 +32,6 @@ classdef ImageUtils
             image8 = uint8(round(imageIn .* 255.0));
         end
         
-
         %%
         function image8 = linearRescaleU16ToU8(image16)
             image = double(image16) ./ double(0xffff);
