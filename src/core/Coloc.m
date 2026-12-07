@@ -7,7 +7,75 @@ classdef Coloc
 
         %----------------------------- Puncta Methods -----------------------------
 
-        
+        %%
+        function [countsA, countsB] = countSpotsWithinRadii(spotCenters_chA, spotCenters_chB, tryRadii, zxRatio)
+            maxRadius = max(tryRadii, [], 'all', 'omitnan');
+            combo_table = RNACoords.calculateAllSpotDists(spotCenters_chA, spotCenters_chB, zxRatio, maxRadius);
+
+            spotCountA = size(spotCenters_chA, 1);
+            spotCountB = size(spotCenters_chB, 1);
+
+            radCount = size(tryRadii, 2);
+            altDim = size(tryRadii, 1);
+            if altDim > radCount
+                tryRadii = tryRadii';
+                radCount = altDim;
+            end
+            clear altDim
+
+            countsA = uint32(zeros(spotCountA, radCount));
+            countsB = uint32(zeros(spotCountB, radCount));
+
+            for i = 1:spotCountA
+                hitBool = (combo_table{:, 'SpotA'} == i);
+                if nnz(hitBool) > 0
+                    subset = combo_table(hitBool, :);
+                    radVal = tryRadii(j);
+                    for j = 1:radCount
+                        countsA(i,j) = nnz(subset{:, 'dist3'} <= radVal);
+                    end
+                end
+            end
+            
+            for i = 1:spotCountB
+                hitBool = (combo_table{:, 'SpotB'} == i);
+                if nnz(hitBool) > 0
+                    subset = combo_table(hitBool, :);
+                    radVal = tryRadii(j);
+                    for j = 1:radCount
+                        countsB(i,j) = nnz(subset{:, 'dist3'} <= radVal);
+                    end
+                end
+            end
+        end
+
+        %%
+        function spotMinDist = findMinSignalDist(spotCenters_chA, signalMask_chB, zxRatio)
+            %Spot list is just an x,y,z matrix
+
+            spotCount = size(spotCenters_chA, 1);
+            spotMinDist = zeros(1, spotCount);
+
+            xdim = size(signalMask_chB, 2);
+            ydim = size(signalMask_chB, 1);
+            zdim = size(signalMask_chB, 3);
+
+            [xmesh,ymesh,zmesh] = meshgrid(1:1:xdim,1:1:ydim,1:1:zdim);
+
+            for s = 1:spotCount
+                x = spotCenters_chA(s, 1);
+                y = spotCenters_chA(s, 2);
+                z = spotCenters_chA(s, 3);
+
+                xx = (xmesh - x) .^ 2;
+                yy = (ymesh - y) .^ 2;
+                zz = ((zmesh - z) .* zxRatio) .^ 2;
+                dist3 = sqrt(xx + yy + zz);
+
+                dist3(~signalMask_chB) = NaN;
+                spotMinDist(s) = min(dist3, [], 'all', 'omitnan');
+            end
+        end
 
         %----------------------------- Raw Intensity Methods -----------------------------
 

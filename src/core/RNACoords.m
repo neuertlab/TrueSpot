@@ -166,6 +166,25 @@ methods (Static)
     end
 
     %%
+    function combo_table = calculateAllSpotDists(spotsA, spotsB, zxRatio, maxRad3)
+        spotsA_zsc = double(spotsA); spotsA_zsc(:,3) = spotsA_zsc(:,3) .* zxRatio;
+        spotsB_zsc = double(spotsB); spotsB_zsc(:,3) = spotsB_zsc(:,3) .* zxRatio;
+        cand_table = RNACoords.findMatchCandidates(spotsA_zsc, spotsB_zsc, maxRad3, maxRad3);
+        rowCount = size(cand_table, 1);
+
+        varNames = {'SpotA', 'SpotB', 'dist2', 'distz', 'dist3'};
+        varTypes = {'int32', 'int32', 'single', 'single', 'single'};
+        table_size = [rowCount size(varNames,2)];
+        combo_table = table('Size', table_size, 'VariableTypes', varTypes, 'VariableNames', varNames);
+
+        combo_table{:, 'SpotA'} = int32(cand_table(:,2));
+        combo_table{:, 'SpotB'} = int32(cand_table(:,3));
+        combo_table{:, 'dist2'} = cand_table(:,4);
+        combo_table{:, 'distz'} = cand_table(:,5);
+        combo_table{:, 'dist3'} = cand_table(:,1);
+    end
+
+    %%
     function cand_table = findMatchCandidates(callmtx, ref_set, snaprad_3, snaprad_z)
         BLOCK_SIZE = 1024;
         rcount = size(callmtx, 1);

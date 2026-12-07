@@ -392,7 +392,7 @@ classdef RNASim
                     scTotal = spotGenParams.spotCount;
                     spotGenParams.spotCount = subSpotCount;
                     [subSpotTable, simData, simMask] = RNASim.rnasim_internal_genMultiSpot(...
-                        spotGenParams, cloudSpots, cloudFits, s, simData, simMask, cloudData);
+                        spotGenParams, cloudSpots, cloudFits, s, simData, simMask, []);
                     spotGenParams.spotCount = scTotal;
                     spotEnd = spotPos + subSpotCount - 1;
                     genSpotTable(spotPos:spotEnd) = subSpotTable;
@@ -406,9 +406,34 @@ classdef RNASim
                 clear sint
             end
 
-            %TODO
             %Clouds
-            
+            if ~isempty(cellObj.clouds)
+                cloudCount = size(cellObj.clouds, 2);
+                for i = 1:cloudCount
+                    myCloud = cellObj.clouds(i);
+                    if (myCloud.dropout_thresh > 0) & (myCloud.dropout_thresh < intensityThreshold)
+                        continue;
+                    end
+
+                    %Scale up cloud info to full cell box so coords are
+                    %correct
+                    cloudData = zeros(Y,X,Z);
+                    cloudMask = false(Y,X,Z);
+                    x0 = myCloud.cloud_box.left;
+                    x1 = myCloud.cloud_box.right;
+                    y0 = myCloud.cloud_box.top;
+                    y1 = myCloud.cloud_box.bottom;
+                    z0 = myCloud.cloud_box.z_bottom;
+                    z1 = myCloud.cloud_box.z_top;
+                    cloudData(y0:y1, x0:x1, z0:z1) = myCloud.cloud_data;
+                    cloudMask(y0:y1, x0:x1, z0:z1) = myCloud.cloud_mask;
+
+                    [cloudSpotTable, simData, simMask] = RNASim.reconCloudSpots(cloudMask, cloudData, spotGenParams);
+                    if ~isempty(cloudSpotTable)
+                        genSpotTable = [genSpotTable; cloudSpotTable];
+                    end
+                end
+            end
         end
 
         %----------------------------- Cloud reconstruction -----------------------------
