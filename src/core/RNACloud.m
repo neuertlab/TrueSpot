@@ -288,6 +288,11 @@ classdef RNACloud
                 rprops = regionprops3(cloudMask, 'BoundingBox');
                 rCount = size(rprops, 1);
 
+                if rCount < 1
+                    cloudBoxes = [];
+                    return;
+                end
+
                 cloudBoxes(rCount) = RNACloud.genCloudBoxStruct();
                 for r = 1:rCount
                     bb = rprops{r, 'BoundingBox'};
