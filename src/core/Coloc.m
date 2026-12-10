@@ -99,16 +99,21 @@ classdef Coloc
 
             resStruct.bkgRedCutoff = NaN;
             resStruct.bkgGreenCutoff = NaN;
+
+            resStruct.dataRed = [];
+            resStruct.dataGreen = [];
         end
 
         %%
         function resStruct = genICLMResultsStruct()
             resStruct = struct();
-            resStruct.cyto = genLMResultsSetStruct();
-            resStruct.nuc = genLMResultsSetStruct();
+            resStruct.cyto = Coloc.genLMResultsSetStruct();
+            resStruct.nuc = Coloc.genLMResultsSetStruct();
 
             %resStruct.bkgHistoX = [];
             %resStruct.bkgHistoY = [];
+            resStruct.bkgRed = [];
+            resStruct.bkgGreen = [];
         end
 
         %%
@@ -160,7 +165,7 @@ classdef Coloc
             voxCount = size(dd, 2);
 
             cutidx = voxCount - round(voxCount .* paramInfo.bkgFilterTh);
-            dd_sort = sort(rr);
+            dd_sort = sort(dd);
             d_th = dd_sort(cutidx);
             d_med = median(dd, 'all', 'omitnan');
             d_std = std(dd, 0, 'all', 'omitnan');
@@ -186,27 +191,32 @@ classdef Coloc
             rOkay = (redVoxels > redBkg);
             gOkay = (greenVoxels > greenBkg);
             keepBool = and(rOkay, gOkay);
-            rv = redVoxels(keepBool);
-            gv = greenVoxels(keepBool);
-            linmdl = fitlm(rv, gv);
-            lmres.noBkg = Coloc.coloc_internal_lmobj2resstruct(linmdl, lmres.noBkg);
+            if nnz(keepBool) > 1
+                rv = redVoxels(keepBool);
+                gv = greenVoxels(keepBool);
+                linmdl = fitlm(rv, gv);
+                lmres.noBkg = Coloc.coloc_internal_lmobj2resstruct(linmdl, lmres.noBkg);
+            end
 
             %Over 50% of max only
             rOkay = (redVoxels >= 0.5);
             gOkay = (greenVoxels >= 0.5);
             keepBool = and(rOkay, gOkay);
-            rv = redVoxels(keepBool);
-            gv = greenVoxels(keepBool);
-            linmdl = fitlm(rv, gv);
-            lmres.over50 = Coloc.coloc_internal_lmobj2resstruct(linmdl, lmres.over50);
+            if nnz(keepBool) > 1
+                rv = redVoxels(keepBool);
+                gv = greenVoxels(keepBool);
+                linmdl = fitlm(rv, gv);
+                lmres.over50 = Coloc.coloc_internal_lmobj2resstruct(linmdl, lmres.over50);
+            end
 
             lmres.bkgRedCutoff = redBkg;
             lmres.bkgGreenCutoff = greenBkg;
         end
 
         %%
-        function [globalRes, cellRes] = coloc_internal_doICLMOnScaledData(redDatScaled, greenDatScaled, cellMask, nucMask, paramInfo, cclip)
+        function [globalRes, cellRes] = coloc_internal_doICLMOnScaledData(redDatScaled, greenDatScaled, cellMask, nucMask, paramInfo, cclip, returnDataPoints)
             if nargin < 6; cclip = false; end
+            if nargin < 7; returnDataPoints = false; end
 
             cellCount = max(cellMask, [], 'all', 'omitnan');
             globalRes = Coloc.genICLMResultsStruct();
@@ -216,6 +226,10 @@ classdef Coloc
             bkgMask = (cellMask == 0);
             bkgRed = Coloc.coloc_internal_findBackground(redDatScaled, bkgMask, paramInfo);
             bkgGreen = Coloc.coloc_internal_findBackground(greenDatScaled, bkgMask, paramInfo);
+            if returnDataPoints
+                globalRes.bkgRed = redDatScaled(bkgMask)';
+                globalRes.bkgGreen = greenDatScaled(bkgMask)';
+            end
 
             %Global
             cAnyMask = (cellMask ~= 0);
@@ -224,17 +238,34 @@ classdef Coloc
             rr = redDatScaled(ccMask)';
             gg = greenDatScaled(ccMask)';
             if cclip
-                rr = rr(rr < 1.0); rr = rr(rr > 0.0);
-                gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                rclip = or((rr > 1.0), (rr < 0.0));
+                gclip = or((gg > 1.0), (gg < 0.0));
+                keepBool = and(~rclip, ~gclip);
+                rr = rr(keepBool);
+                gg = gg(keepBool);
+                clear rclip gclip keepBool
             end
             globalRes.cyto = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, globalRes.cyto);
+            if returnDataPoints
+                globalRes.cyto.dataRed = rr;
+                globalRes.cyto.dataGreen = gg;
+            end
+
             rr = redDatScaled(cnMask)';
             gg = greenDatScaled(cnMask)';
             if cclip
-                rr = rr(rr < 1.0); rr = rr(rr > 0.0);
-                gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                rclip = or((rr > 1.0), (rr < 0.0));
+                gclip = or((gg > 1.0), (gg < 0.0));
+                keepBool = and(~rclip, ~gclip);
+                rr = rr(keepBool);
+                gg = gg(keepBool);
+                clear rclip gclip keepBool
             end
             globalRes.nuc = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, globalRes.nuc);
+            if returnDataPoints
+                globalRes.nuc.dataRed = rr;
+                globalRes.nuc.dataGreen = gg;
+            end
 
             %Per cell
             for c = 1:cellCount
@@ -246,25 +277,43 @@ classdef Coloc
                 rr = redDatScaled(ccMask)';
                 gg = greenDatScaled(ccMask)';
                 if cclip
-                    rr = rr(rr < 1.0); rr = rr(rr > 0.0);
-                    gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                    rclip = or((rr > 1.0), (rr < 0.0));
+                    gclip = or((gg > 1.0), (gg < 0.0));
+                    keepBool = and(~rclip, ~gclip);
+                    rr = rr(keepBool);
+                    gg = gg(keepBool);
+                    clear rclip gclip keepBool
                 end
                 thisCellRes.cyto = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, thisCellRes.cyto);
+                if returnDataPoints
+                    thisCellRes.cyto.dataRed = rr;
+                    thisCellRes.cyto.dataGreen = gg;
+                end
+
                 rr = redDatScaled(cnMask)';
                 gg = greenDatScaled(cnMask)';
                 if cclip
-                    rr = rr(rr < 1.0); rr = rr(rr > 0.0);
-                    gg = gg(gg < 1.0); gg = gg(gg > 0.0);
+                    rclip = or((rr > 1.0), (rr < 0.0));
+                    gclip = or((gg > 1.0), (gg < 0.0));
+                    keepBool = and(~rclip, ~gclip);
+                    rr = rr(keepBool);
+                    gg = gg(keepBool);
+                    clear rclip gclip keepBool
                 end
                 thisCellRes.nuc = Coloc.coloc_internal_doLMFit(rr, gg, bkgRed, bkgGreen, thisCellRes.nuc);
+                if returnDataPoints
+                    thisCellRes.nuc.dataRed = rr;
+                    thisCellRes.nuc.dataGreen = gg;
+                end
 
                 cellRes(c) = thisCellRes;
             end
         end
 
         %%
-        function [paramInfo, globalRes, cellRes] = quantRawIntensityColoc(chDatRed, chDatGreen, cellMask, nucMask, paramInfo)
+        function [paramInfo, globalRes, cellRes] = quantRawIntensityColoc(chDatRed, chDatGreen, cellMask, nucMask, paramInfo, returnDataPoints)
             if nargin < 5; paramInfo = []; end
+            if nargin < 6; returnDataPoints = false; end
 
             if isempty(paramInfo)
                 paramInfo = Coloc.genICParamsStruct();
@@ -288,7 +337,7 @@ classdef Coloc
             %Rescale channels to 0-1 (ignore contrast clipping initially)
             chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chDatRed);
             chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chDatGreen);
-            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, false, returnDataPoints);
             globalRes.lmRaw = gres;
             for c = 1:cellCount
                 cellResSub = cellRes(c);
@@ -300,7 +349,7 @@ classdef Coloc
             %Contrast clip
             chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chDatRed, paramInfo.chRed.climMin, paramInfo.chRed.climMax);
             chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chDatGreen, paramInfo.chGreen.climMin, paramInfo.chGreen.climMax);
-            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true, returnDataPoints);
             globalRes.lmRawCLim = gres;
             for c = 1:cellCount
                 cellResSub = cellRes(c);
@@ -317,7 +366,7 @@ classdef Coloc
 
             chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_r);
             chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_g);
-            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, false, returnDataPoints);
             globalRes.lmSmooth = gres;
             for c = 1:cellCount
                 cellResSub = cellRes(c);
@@ -328,7 +377,7 @@ classdef Coloc
 
             chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_r, paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax);
             chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_g, paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax);
-            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true, returnDataPoints);
             globalRes.lmSmoothCLim = gres;
             for c = 1:cellCount
                 cellResSub = cellRes(c);
