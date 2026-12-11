@@ -137,6 +137,14 @@ classdef ImageUtils
             tRange = struct();
             sRange = struct();
 
+            %Convert to double
+            tCoord.x = double(tCoord.x);
+            tCoord.y = double(tCoord.y);
+            tCoord.z = double(tCoord.z);
+            sCoord.x = double(sCoord.x);
+            sCoord.y = double(sCoord.y);
+            sCoord.z = double(sCoord.z);
+
             sRange.X = size(srcDat, 2);
             sRange.Y = size(srcDat, 1);
             sRange.Z = size(srcDat, 3);
@@ -182,7 +190,7 @@ classdef ImageUtils
                 sRange.y0 = sRange.y0 + diff;
             end
 
-            if tRange.y1 > tY
+            if tRange.y1 > tRange.Y
                 diff = tRange.y1 - tRange.Y;
                 tRange.y1 = tRange.Y;
                 sRange.y1 = sRange.y1 - diff;

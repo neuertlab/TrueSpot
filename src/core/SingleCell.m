@@ -639,8 +639,8 @@ classdef SingleCell
         end
 
         %%
-        function cloudSpotSimParams = getCloudSpotSimParams(obj, brightStDevs, globalBrightTh, globalSingleInt, removeLikelyDups, appliedThreshold, cloudSpotSimParams)
-            if nargin < 7; cloudSpotSimParams = []; end
+        function cloudSpotSimParams = getCloudSpotSimParams(obj, globalBrightTh, globalSingleInt, removeLikelyDups, appliedThreshold, cloudSpotSimParams)
+            if nargin < 6; cloudSpotSimParams = []; end
 
             if isempty(cloudSpotSimParams)
                 cloudSpotSimParams = RNASim.genSpotGroupGenParamStruct();
@@ -672,7 +672,7 @@ classdef SingleCell
                 allMean = mean(spotints, 'all', 'omitnan');
                 allStd = std(spotints, 0, 'all', 'omitnan');
                 if spotCount > 2
-                    cloudSpotSimParams.brightnessThreshold = allMean + (brightStDevs * allStd);
+                    cloudSpotSimParams.brightnessThreshold = allMean + (cloudSpotSimParams.brightStDevs * allStd);
                 else
                     cloudSpotSimParams.brightnessThreshold = globalBrightTh;
                 end
@@ -775,6 +775,28 @@ classdef SingleCell
             end
 
             cloudLbl = uint16(cloudLbl);
+        end
+
+        %%
+        function boolRes = hasSignalAboveThreshold(obj, testTh)
+            boolRes = false;
+            if ~isempty(obj.spotTable)
+                passBool = obj.spotTable{:, 'dropout_thresh'} >= testTh;
+                if nnz(passBool) > 0
+                    boolRes = true;
+                    return;
+                end
+            end
+
+            if ~isempty(obj.clouds)
+                obj = obj.updateCloudDropoutThresholds();
+                cloudVec = obj.clouds;
+                dth = [cloudVec.dropout_thresh];
+                passBool = or((dth >= testTh), (dth < 0));
+                if nnz(passBool) > 0
+                    boolRes = true;
+                end
+            end
         end
 
         %%

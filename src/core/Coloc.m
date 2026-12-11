@@ -8,6 +8,55 @@ classdef Coloc
         %----------------------------- Puncta Methods -----------------------------
 
         %%
+        function inputStruct = genQuantSpotColocInputStruct()
+            inputStruct = struct();
+
+            inputStruct.quantResA = [];
+            inputStruct.quantResB = [];
+            inputStruct.cellMask = [];
+            inputStruct.nucMask = [];
+
+            inputStruct.thA = 0;
+            inputStruct.thB = 0;
+            inputStruct.randomSeed = NaN;
+            inputStruct.simMaskCutoff = 0.9;
+            inputStruct.brightStDevs = 2;
+
+            inputStruct.tryRadii = []; %Assumed to be in pixels/voxels
+            inputStruct.zxRatio = 1.0;
+            %inputStruct.nmPerXYPix = 1.0;
+            inputStruct.ignoreDups = false;
+        end
+
+        %%
+        function resStruct = genQuantSpotColocResultsSubStruct()
+            resStruct = struct();
+
+            resStruct.spotMtxA = [];
+            resStruct.spotMtxB = [];
+
+            resStruct.countsA = [];
+            resStruct.countsB = [];
+            resStruct.mindistsA = [];
+            resStruct.mindistsB = [];
+
+            resStruct.noSignalA = false;
+            resStruct.noSignalB = false;
+        end
+
+        %%
+        function resStruct = genQuantSpotColocResultsCellStruct()
+            resStruct = struct();
+
+            resStruct.cyto = Coloc.genQuantSpotColocResultsSubStruct();
+            resStruct.nuc = Coloc.genQuantSpotColocResultsSubStruct();
+            resStruct.fullCell = Coloc.genQuantSpotColocResultsSubStruct();
+
+            resStruct.noSignalA = false; %Overrides substruct flags
+            resStruct.noSignalB = false;
+        end
+
+        %%
         function [countsA, countsB] = countSpotsWithinRadii(spotCenters_chA, spotCenters_chB, tryRadii, zxRatio)
             maxRadius = max(tryRadii, [], 'all', 'omitnan');
             combo_table = RNACoords.calculateAllSpotDists(spotCenters_chA, spotCenters_chB, zxRatio, maxRadius);
@@ -74,6 +123,151 @@ classdef Coloc
 
                 dist3(~signalMask_chB) = NaN;
                 spotMinDist(s) = min(dist3, [], 'all', 'omitnan');
+            end
+        end
+
+        %%
+        function qcolocRes = colocFromQuantData(inputStruct)
+            cellCount = max(inputStruct.cellMask, [], 'all', 'omitnan');
+            qcolocRes(cellCount) = Coloc.genQuantSpotColocResultsCellStruct();
+
+            inputStruct.quantResA = RNAQuant.updateQuantCounts(...
+                inputStruct.quantResA, inputStruct.ignoreDups, inputStruct.thA);
+            inputStruct.quantResB = RNAQuant.updateQuantCounts(...
+                inputStruct.quantResB, inputStruct.ignoreDups, inputStruct.thB);
+
+            for c = 1:cellCount
+                cellColocRes = qcolocRes(c);
+
+                %Fetch quant data
+                cellObjA = inputStruct.quantResA.cell_rna_data(c);
+                cellObjB = inputStruct.quantResB.cell_rna_data(c);
+                [X, Y, Z] = cellObjA.getCellBoxDims();
+
+                %Make sure both channels have signal above threshold
+                %Flag res and skip cell if not
+                cellColocRes.noSignalA = ~cellObjA.hasSignalAboveThreshold(inputStruct.thA);
+                cellColocRes.noSignalB = ~cellObjB.hasSignalAboveThreshold(inputStruct.thB);
+                if cellColocRes.noSignalA | cellColocRes.noSignalB
+                    qcolocRes(c) = cellColocRes;
+                    continue;
+                end
+
+                %Fetch cell-specific masks
+                myCellMask = (inputStruct.cellMask == c);
+                myNucMask = and(myCellMask, inputStruct.nucMask);
+                myCytoMask = and(myCellMask, ~inputStruct.nucMask);
+
+                %Generate signal masks
+                % simParamsA = cellObjA.getCloudSpotSimParams(...
+                %     inputStruct.brightStDevs, inputStruct.quantResA.globalBrightTh, ...
+                %     inputStruct.quantResA.globalSingleInt, ~inputStruct.ignoreDups, inputStruct.thA, []);
+                % simParamsB = cellObjB.getCloudSpotSimParams(...
+                %     inputStruct.brightStDevs, inputStruct.quantResB.globalBrightTh, ...
+                %     inputStruct.quantResB.globalSingleInt, ~inputStruct.ignoreDups, inputStruct.thB, []);
+
+                simParamsA = RNASim.genSpotGroupGenParamStruct();
+                simParamsA.randomSeed = inputStruct.randomSeed;
+                simParamsA.zAdj = inputStruct.zxRatio;
+                simParamsA.simMaskCutoff = inputStruct.simMaskCutoff;
+                simParamsA.filterDups = ~inputStruct.ignoreDups;
+                simParamsA.brightStDevs = inputStruct.brightStDevs;
+                simParamsA.globalSingleInt = inputStruct.quantResA.globalSingleInt;
+                simParamsA.globalBrightTh = inputStruct.quantResA.globalBrightTh;
+
+                simParamsB = simParamsA;
+                simParamsB.globalSingleInt = inputStruct.quantResB.globalSingleInt;
+                simParamsB.globalBrightTh = inputStruct.quantResB.globalBrightTh;
+
+                [~, genSpotTableA, ~, simMaskA] = ...
+                    RNASim.simCellSpots(cellObjA, inputStruct.thA, simParamsA);
+                [~, genSpotTableB, ~, simMaskB] = ...
+                    RNASim.simCellSpots(cellObjB, inputStruct.thB, simParamsB);
+
+                %Update signal mask to cover all cloud area
+                if ~isempty(cellObjA.clouds)
+                    cloudLbl = cellObjA.getLabeledCloudMask(obj);
+                    simMaskA = or(simMaskA, cloudLbl > 0);
+                    clear cloudLbl
+                end
+                if ~isempty(cellObjB.clouds)
+                    cloudLbl = cellObjB.getLabeledCloudMask(obj);
+                    simMaskB = or(simMaskB, cloudLbl > 0);
+                    clear cloudLbl
+                end
+
+                %Strip spot tables
+                spotCount = size(genSpotTableA, 1);
+                spotMtxA = NaN(spotCount, 3);
+                spotMtxA(:,1) = genSpotTableA{:, 'center_x'};
+                spotMtxA(:,2) = genSpotTableA{:, 'center_y'};
+                spotMtxA(:,3) = genSpotTableA{:, 'center_z'};
+                spotCount = size(genSpotTableB, 1);
+                spotMtxB = NaN(spotCount, 3);
+                spotMtxB(:,1) = genSpotTableB{:, 'center_x'};
+                spotMtxB(:,2) = genSpotTableB{:, 'center_y'};
+                spotMtxB(:,3) = genSpotTableB{:, 'center_z'};
+                clear spotCount
+
+                coord1A = sub2ind([Y X Z], spotMtxA(:,2), spotMtxA(:,1), spotMtxA(:,3));
+                coord1B = sub2ind([Y X Z], spotMtxB(:,2), spotMtxB(:,1), spotMtxB(:,3));
+                isNucA = myNucMask(coord1A);
+                isNucB = myNucMask(coord1B);
+                clear coord1A coord1B
+
+                %Run min dists/counts at for full cell
+                cellColocRes.fullCell.mindistsA = Coloc.findMinSignalDist(spotMtxA, simMaskB, inputStruct.zxRatio);
+                %cellColocRes.fullCell.mindistsA = cellColocRes.fullCell.mindistsA .* inputStruct.nmPerXYPix;
+                cellColocRes.fullCell.mindistsB = Coloc.findMinSignalDist(spotMtxB, simMaskA, inputStruct.zxRatio);
+                %cellColocRes.fullCell.mindistsB = cellColocRes.fullCell.mindistsB .* inputStruct.nmPerXYPix;
+                [cellColocRes.fullCell.countsA, cellColocRes.fullCell.countsB] = ...
+                    countSpotsWithinRadii(spotMtxA, spotMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                cellColocRes.fullCell.spotMtxA = spotMtxA;
+                cellColocRes.fullCell.spotMtxB = spotMtxB;
+
+                %Run for cyto
+                cellColocRes.cyto.noSignalA = (nnz(~isNucA) < 1);
+                cellColocRes.cyto.noSignalB = (nnz(~isNucB) < 1);
+                if ~cellColocRes.cyto.noSignalA & ~cellColocRes.cyto.noSignalB
+                    spotSubMtxA = spotMtxA(~isNucA);
+                    spotSubMtxB = spotMtxB(~isNucB);
+                    simSubMaskA = and(myCytoMask, simMaskA);
+                    simSubMaskB = and(myCytoMask, simMaskB);
+                    cellColocRes.cyto.mindistsA = Coloc.findMinSignalDist(spotSubMtxA, simSubMaskB, inputStruct.zxRatio);
+                    cellColocRes.cyto.mindistsB = Coloc.findMinSignalDist(spotSubMtxB, simSubMaskA, inputStruct.zxRatio);
+                    [cellColocRes.cyto.countsA, cellColocRes.cyto.countsB] = ...
+                        countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                    cellColocRes.cyto.spotMtxA = spotSubMtxA;
+                    cellColocRes.cyto.spotMtxB = spotSubMtxB;
+                    clear spotSubMtxA spotSubMtxB simSubMaskA simSubMaskB
+                end
+               
+                %Run for nuc
+                cellColocRes.nuc.noSignalA = (nnz(isNucA) < 1);
+                cellColocRes.nuc.noSignalB = (nnz(isNucB) < 1);
+                if ~cellColocRes.nuc.noSignalA & ~cellColocRes.nuc.noSignalB
+                    spotSubMtxA = spotMtxA(isNucA);
+                    spotSubMtxB = spotMtxB(isNucB);
+                    simSubMaskA = and(myNucMask, simMaskA);
+                    simSubMaskB = and(myNucMask, simMaskB);
+                    cellColocRes.nuc.mindistsA = Coloc.findMinSignalDist(spotSubMtxA, simSubMaskB, inputStruct.zxRatio);
+                    cellColocRes.nuc.mindistsB = Coloc.findMinSignalDist(spotSubMtxB, simSubMaskA, inputStruct.zxRatio);
+                    [cellColocRes.nuc.countsA, cellColocRes.nuc.countsB] = ...
+                        countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                    cellColocRes.nuc.spotMtxA = spotSubMtxA;
+                    cellColocRes.nuc.spotMtxB = spotSubMtxB;
+                    clear spotSubMtxA spotSubMtxB simSubMaskA simSubMaskB
+                end
+
+                %Clean up
+                clear isNucA isNucB spotMtxA spotMtxB
+                clear simMaskA simMaskB myCellMask myNucMask myCytoMask
+                clear genSpotTableA genSpotTableB simParamsA simParamsB
+                clear cellObjA cellObjB
+                clear X Y Z
+
+                qcolocRes(c) = cellColocRes;
+                clear cellColocRes
             end
         end
 

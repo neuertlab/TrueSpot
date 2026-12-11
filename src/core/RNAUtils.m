@@ -171,6 +171,12 @@ classdef RNAUtils
         end
 
         %%
+        function val = clamp(val, minVal, maxVal)
+            if val < minVal; val = minVal; end
+            if val > maxVal; val = maxVal; end
+        end
+
+        %%
         function val = roundAndClamp(val, minVal, maxVal)
             val = round(val);
             if val < minVal; val = minVal; end

@@ -148,7 +148,8 @@ classdef RNASpot
             end
             if (z_coord > (z_max - 2))
                 trimZHi = z_coord - (z_max-2);
-                topZ = size(gfit_slices_trimmed, 3) - trimZHi;
+                fit_slice_count = size(gfit_slices_trimmed, 2);
+                topZ = fit_slice_count - trimZHi;
                 gfit_slices_trimmed = gfit_slices_trimmed(1:topZ);
             end
         end
@@ -178,7 +179,7 @@ classdef RNASpot
             zgw = sqrt(num ./ den);
             
             num = -(da);
-            den = 2 .* (zgq ^ 2);
+            den = 2 .* (zgw ^ 2);
             A = ya ./ exp(num ./ den);
         end
 

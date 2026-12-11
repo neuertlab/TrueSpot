@@ -29,6 +29,7 @@ classdef RNASim
             paramStruct.brightnessThreshold = NaN;
             paramStruct.singleIntensity = NaN;
 
+            paramStruct.brightStDevs = 2;
             paramStruct.globalBrightTh = NaN;
             paramStruct.globalSingleInt = NaN;
 
@@ -48,6 +49,10 @@ classdef RNASim
         %%
         function rad_mask = genRadiusMask(dims, center, rad, zxRatio)
             [XX,YY,ZZ] = meshgrid(1:1:dims.x,1:1:dims.y,1:1:dims.z);
+
+            center.x = double(center.x);
+            center.y = double(center.y);
+            center.z = double(center.z);
 
             x_factor = (XX - center.x).^2;
             y_factor = (YY - center.y).^2;
@@ -147,9 +152,10 @@ classdef RNASim
             midfit = spotFits(3);
             genSpotTable{spotPos, 'center_x'} = midfit.mu1;
             genSpotTable{spotPos, 'center_y'} = midfit.mu2;
-            genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + c_z;
+            genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + single(c_z);
             
             %Trim z fits, if needed.
+            Z = size(simData, 3);
             spotFits = RNASpot.trimFitStack(c_z, Z, spotFits);
 
             %calculate zgw
@@ -167,11 +173,11 @@ classdef RNASim
             A = normrnd(spotGenParams.meanPeak, spotGenParams.stdPeak, 1);
             xgw = normrnd(spotGenParams.gwMeanX, spotGenParams.gwStdX, 1);
             ygw = normrnd(spotGenParams.gwMeanY, spotGenParams.gwStdY, 1);
-            zgw = ((xgw + ygw) ./ 2 ).* spotGenParams.zAdj;
+            zgw = ((xgw + ygw) ./ 2 )./ spotGenParams.zAdj;
 
-            i_x = genSpotTable{spotPos, 'xinit'};
-            i_y = genSpotTable{spotPos, 'yinit'};
-            i_z = genSpotTable{spotPos, 'zinit'};
+            i_x = spotTable{i, 'xinit'};
+            i_y = spotTable{i, 'yinit'};
+            i_z = spotTable{i, 'zinit'};
 
             genSpotTable{spotPos, 'xinit'} = i_x;
             genSpotTable{spotPos, 'yinit'} = i_y;
@@ -186,11 +192,11 @@ classdef RNASim
             midfit = spotFits(3);
             genSpotTable{spotPos, 'center_x'} = midfit.mu1;
             genSpotTable{spotPos, 'center_y'} = midfit.mu2;
-            genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + i_z;
+            genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + double(i_z);
 
-            c_x = genSpotTable{spotPos, 'center_x'};
-            c_y = genSpotTable{spotPos, 'center_y'};
-            c_z = genSpotTable{spotPos, 'center_z'};
+            c_x = double(genSpotTable{spotPos, 'center_x'});
+            c_y = double(genSpotTable{spotPos, 'center_y'});
+            c_z = double(genSpotTable{spotPos, 'center_z'});
 
             xyrad = ceil(RNAUtils.gw2fwhm(xgw)) + 2;
             zrad = ceil(RNAUtils.gw2fwhm(zgw)) + 1;
@@ -198,9 +204,9 @@ classdef RNASim
             zdim = (zrad .* 2) + 1;
 
             %Mu parameters must be ZERO based
-            mu_x = (c_x - i_x) + xyrad;
-            mu_y = (c_y - i_y) + xyrad;
-            mu_z = (c_z - i_z) + zrad;
+            mu_x = (c_x - double(i_x)) + xyrad;
+            mu_y = (c_y - double(i_y)) + xyrad;
+            mu_z = (c_z - double(i_z)) + zrad;
             sim_spot = RNASim.generateGaussian3D(xydim, xydim, zdim, mu_x, mu_y, mu_z, xgw, ygw, zgw, A);
             simData = RNASim.addSimSpotToImage(sim_spot, simData, i_x, i_y, i_z);
 
@@ -214,7 +220,7 @@ classdef RNASim
             A = normrnd(spotGenParams.meanPeak, spotGenParams.stdPeak, 1);
             xgw = normrnd(spotGenParams.gwMeanX, spotGenParams.gwStdX, 1);
             ygw = normrnd(spotGenParams.gwMeanY, spotGenParams.gwStdY, 1);
-            zgw = ((xgw + ygw) ./ 2 ).* spotGenParams.zAdj;
+            zgw = ((xgw + ygw) ./ 2 )./ spotGenParams.zAdj;
 
             i_x = round(center.x);
             i_y = round(center.y);
@@ -313,9 +319,13 @@ classdef RNASim
                     sig_y = genSpotTable{1, 'ygw'};
                     sig_z = genSpotTable{1, 'zgw'};
 
-                    ctrStruct.x = normrnd(spotTable{i, 'xinit'}, sig_x, 1);
-                    ctrStruct.y = normrnd(spotTable{i, 'yinit'}, sig_y, 1);
-                    ctrStruct.z = normrnd(spotTable{i, 'zinit'}, sig_z, 1);
+                    ctrStruct.x = normrnd(double(spotTable{i, 'xinit'}), sig_x, 1);
+                    ctrStruct.y = normrnd(double(spotTable{i, 'yinit'}), sig_y, 1);
+                    ctrStruct.z = normrnd(double(spotTable{i, 'zinit'}), sig_z, 1);
+
+                    ctrStruct.x = RNAUtils.clamp(ctrStruct.x, 0.5, (X + 0.49));
+                    ctrStruct.y = RNAUtils.clamp(ctrStruct.y, 0.5, (Y + 0.49));
+                    ctrStruct.z = RNAUtils.clamp(ctrStruct.z, 0.5, (Z + 0.49));
 
                     c_x = RNAUtils.roundAndClamp(ctrStruct.x, 1, X);
                     c_y = RNAUtils.roundAndClamp(ctrStruct.y, 1, Y);
@@ -358,19 +368,26 @@ classdef RNASim
                 spotGenParams = RNASim.genSpotGroupGenParamStruct();
             end
 
+            %Reset RNG
+            if ~isnan(spotGenParams.randomSeed)
+                rng(spotGenParams.randomSeed);
+            else
+                rng('default');
+            end
+
             [X, Y, Z] = cellObj.getCellBoxDims();
             simData = zeros(Y,X,Z);
             simMask = false(Y,X,Z);
            % genSpotTable = table.empty();
 
-            spotGenParams = cellObj.getCloudSpotSimParams(brightStDevs, ...
+            spotGenParams = cellObj.getCloudSpotSimParams(...
                 spotGenParams.globalBrightTh, spotGenParams.globalSingleInt, ...
                 spotGenParams.filterDups, intensityThreshold, spotGenParams);
 
             baseSpotCount = size(spotGenParams.spotTable, 1);
             estSpotCount = 0;
             for s = 1:baseSpotCount
-                sint = spotGenParams.spotTable{:, 'TotFitInt'};
+                sint = spotGenParams.spotTable{s, 'TotFitInt'};
                 if (sint > spotGenParams.brightnessThreshold)
                     subSpotCount = ceil(sint ./ spotGenParams.singleIntensity);
                     estSpotCount = estSpotCount + subSpotCount;
@@ -385,26 +402,37 @@ classdef RNASim
             genSpotTable = table('Size', table_size, 'VariableTypes', varTypes, 'VariableNames', varNames);
             spotPos = 1;
             for s = 1:baseSpotCount
-                sint = spotGenParams.spotTable{:, 'TotFitInt'};
+                sint = spotGenParams.spotTable{s, 'TotFitInt'};
                 if (sint > spotGenParams.brightnessThreshold)
                     %Split into multiple
                     subSpotCount = ceil(sint ./ spotGenParams.singleIntensity);
                     scTotal = spotGenParams.spotCount;
                     spotGenParams.spotCount = subSpotCount;
                     [subSpotTable, simData, simMask] = RNASim.rnasim_internal_genMultiSpot(...
-                        spotGenParams, cloudSpots, cloudFits, s, simData, simMask, []);
+                        spotGenParams, spotGenParams.spotTable, spotGenParams.spotZFits, s, simData, simMask, []);
                     spotGenParams.spotCount = scTotal;
                     spotEnd = spotPos + subSpotCount - 1;
-                    genSpotTable(spotPos:spotEnd) = subSpotTable;
+                    genSpotTable(spotPos:spotEnd, :) = subSpotTable;
+                    spotPos = spotPos + subSpotCount;
                     clear scTotal subSpotCount spotEnd
                 else
                     %Render as single as-is
                     [genSpotTable, simData, simMask] = RNASim.rnasim_internal_renderSingleKnown( ...
-                        spotGenParams, cloudSpots, cloudFits, s, spotPos, genSpotTable, simData, simMask);
+                        spotGenParams, spotGenParams.spotTable, spotGenParams.spotZFits, s, spotPos, genSpotTable, simData, simMask);
                     spotPos = spotPos + 1;
                 end
                 clear sint
             end
+
+            %!!!!!!!!!!!!!!!!! DEBUG !!!!!!!!!!!!!!!!!
+            simProj = max(simData, [], 3, 'omitnan');
+            figure(1); clf;
+            imshow(simProj, []);
+
+            maskProj = max(simMask, [], 3, 'omitnan');
+            figure(2); clf;
+            imshow(maskProj, []);
+            clear simProj maskProj
 
             %Clouds
             if ~isempty(cellObj.clouds)
@@ -483,12 +511,13 @@ classdef RNASim
                 sx = spotGenParams.spotTable{:, 'xinit'};
                 sy = spotGenParams.spotTable{:, 'yinit'};
                 sz = spotGenParams.spotTable{:, 'zinit'};
+                allSpotCount = size(spotGenParams.spotTable, 1);
 
-                inCloud = false(1, spotGenParams.spotCount);
-                for j = 1:spotGenParams.spotCount
-                    inCloud(j) = cloudMask(sy, sx, sz);
+                inCloud = false(1, allSpotCount);
+                for j = 1:allSpotCount
+                    inCloud(j) = cloudMask(sy(j), sx(j), sz(j));
                 end
-                clear j sx sy sz
+                clear j sx sy sz allSpotCount
 
                 if nnz(inCloud) > 0
                     cloudSpots = spotGenParams.spotTable(inCloud, :);
@@ -497,7 +526,7 @@ classdef RNASim
 
                     for i = 1:csCount
                         %Determine how many sub-spots
-                        sint = spotGenParams.spotTable{:, 'TotFitInt'};
+                        sint = cloudSpots{i, 'TotFitInt'};
                         if (sint > spotGenParams.brightnessThreshold)
                             %Split into multiple
                             subSpotCount = ceil(sint ./ spotGenParams.singleIntensity);
