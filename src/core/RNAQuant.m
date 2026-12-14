@@ -74,16 +74,16 @@ classdef RNAQuant
         %%
         function param_struct = genEmptyGaussFitParamStruct(init_me)
             if init_me
-                param_struct.mu1 = 0.0;
-                param_struct.mu2 = 0.0;
-                param_struct.s1 = 0.0;
-                param_struct.s2 = 0.0;
-                param_struct.A = 0.0;
-                param_struct.xFWHM = 0.0;
-                param_struct.yFWHM = 0.0;
+                param_struct.mu1 = NaN;
+                param_struct.mu2 = NaN;
+                param_struct.s1 = NaN;
+                param_struct.s2 = NaN;
+                param_struct.A = NaN;
+                param_struct.xFWHM = NaN;
+                param_struct.yFWHM = NaN;
             else
-                param_struct = struct('mu1', {}, 'mu2', {}, 's1', {}, 's2', {}, ...
-                    'A', {}, 'xFWHM', {}, 'yFWHM', {});
+                param_struct = struct('mu1', [], 'mu2', [], 's1', [], 's2', [], ...
+                    'A', [], 'xFWHM', [], 'yFWHM', []);
             end
         end
         
@@ -123,7 +123,7 @@ classdef RNAQuant
             param_struct.xFWHM = NaN;       %x Full Width at Half Max of gaussian fit
             param_struct.yFWHM = NaN;       %y Full Width at Half Max of gaussian fit
             param_struct.expMInt = NaN;     %Maximum RNA pixel intensity experiment
-            param_struct.fitMInt = NaN;     %Maximum RNA spot intensity from fit
+            param_struct.fitMInt = NaN;     %Maximum RNA spot intensity from fit (middle slice)
             param_struct.TotExpInt = NaN;   %Integrated Pixel Intensity for experiment (with background subtracted out)
             param_struct.TotFitInt = NaN;   %Integrated gaussian intensity fit (with background subtraction)
             param_struct.r = NaN;           %Ratio of long to short axis of experimental spot
@@ -138,7 +138,15 @@ classdef RNAQuant
             param_struct.zrel = NaN;        %Relative z position from the mean of the three z fits
             param_struct.zabs = NaN;        %absolute position in the z stack from the fits
             param_struct.zstd = NaN;        %Nan standard deviation of the z position from the three estimates
-            param_struct.zqFit = NaN;       %Quality of zfit.  If <0 pass if >0 curvature is positive at some point and fit is fail
+            param_struct.zqFit = NaN;       %Quality of zfit.  If < 0 pass if > 0 curvature is positive at some point and fit is fail
+            param_struct.zqFitPass = false; %Pass boolean for zqfit
+            param_struct.zamp = NaN;        %zfit amplitude
+            param_struct.zgw = NaN;         %Rederived from zfit - z direction gaussian sigma
+            param_struct.zgAmpFit = NaN;    %Rederived from zfit - z direction gaussian amplitude
+            param_struct.zintP4Amp = NaN;   %Amplitude of poly 4 z int fit
+            param_struct.zxfitDFParams = NaN(1,5);      %Params for defoc zx fit (wo, c, d, A, B)
+            param_struct.zyfitDFParams = NaN(1,5);      %Params for defoc zy fit (wo, c, d, A, B)
+            param_struct.zintP4Params = NaN(1,5);       %Params for Poly4 z int fit
             param_struct.nucRNA = false;    %Is in nucleus?
             param_struct.distRNA = NaN;     %distance in pixels of the nuclear RNA to the nuclear membrane
             param_struct.szNUC = NaN;       %size in square pixels of the nucleus in the z plane of the RNA spot
@@ -153,6 +161,7 @@ classdef RNAQuant
         
          %%
         function g = Gauss3DFit(param_struct, xydim)
+            %For this function, mu parameters are ZERO-BASED
             mu1 = param_struct.mu1;
             mu2 = param_struct.mu2;
             s1 = param_struct.s1;
@@ -168,6 +177,7 @@ classdef RNAQuant
         
         %%
         function g = Gauss3DFit_Vec(param_vec, xydim)
+            %For this function, mu parameters are ZERO-BASED
             mu1 = param_vec(1); %X radius
             mu2 = param_vec(2); %Y radius
             s1 = param_vec(3); %XY width
@@ -183,6 +193,7 @@ classdef RNAQuant
         
         %%
         function g = Gauss3DFitS1S2(param_struct, xydim)
+            %For this function, mu parameters are ZERO-BASED
             mu1 = param_struct.mu1;
             mu2 = param_struct.mu2;
             s1 = param_struct.s1;
@@ -200,6 +211,7 @@ classdef RNAQuant
         
         %%
         function g = Gauss3DFitS1S2_Vec(param_vec, xydim)
+            %For this function, mu parameters are ZERO-BASED
             mu1 = param_vec(1);
             mu2 = param_vec(2);
             s1 = param_vec(3);
@@ -222,7 +234,7 @@ classdef RNAQuant
             d = param_vec(3);
             A = param_vec(4);
             B = param_vec(5);
-            df = wo.*sqrt(1 + ((z-c)./d).^2 + A.*((z-c)./d).^3 + B.*((z-c)./d).^4 );
+            df = wo .* sqrt(1 + ((z-c)./d).^2 + A.*((z-c)./d).^3 + B.*((z-c)./d).^4);
         end
         
         %% ========================== Helper Functions ==========================
@@ -379,7 +391,6 @@ classdef RNAQuant
         end
         
         %%
-        %
         function cloud_boxes = mergeOverlappingClouds(cloud_boxes, X, Y, Z)
             box_mask = false(Y,X,Z);
             box_count = size(cloud_boxes,1);
@@ -652,20 +663,21 @@ classdef RNAQuant
         
         %%
         function my_cell = FitGaussians3Cell(cell_img_nobkg, my_cell, xy_rad, z_rad, b_filters)
-
             my_cell = my_cell.calculateNuclearEllipticity(); %Precalculate to reduce redundancy
             my_cell = my_cell.getBasicStats(cell_img_nobkg);
             spot_count = my_cell.getSpotCount();
             if spot_count <= 0; return; end %No spots in this cell. No need to do anything else.
             
             %Calculate some values...
+            xy_rad = double(xy_rad); z_rad = double(z_rad);
             xydim = (xy_rad * 2) + 1;
             zdim = (z_rad * 2) + 1;
             z_mid = z_rad + 1; %Index of middle slice in spot box.
-            
+
             %For convenience/code tidyness
             X0 = my_cell.cell_loc.left;
             Y0 = my_cell.cell_loc.top;
+            Z = size(cell_img_nobkg, 3);
             
             GPARAM_MU1 = RNAQuant.GPARAM_MU1;
             GPARAM_MU2 = RNAQuant.GPARAM_MU2;
@@ -686,25 +698,43 @@ classdef RNAQuant
             for s = 1:spot_count
                 %fprintf("DEBUG || RNAQuant.FitGaussians3Cell -- Cell %d: Fitting spot %d of %d...\n", my_cell.cell_number, s, spot_count);
                 my_spot = my_cell.spots(s); %READ ONLY
+                loc_z_min = 1; src_z_min = my_spot.z - z_rad;
+                loc_z_max = zdim; src_z_max = my_spot.z + z_rad;
+                if src_z_min < 1
+                    trim_amt = 1 - src_z_min;
+                    loc_z_min = 1 + trim_amt;
+                    clear trim_amt
+                end
+                if src_z_max > Z
+                    trim_amt = src_z_max - Z;
+                    loc_z_max = zdim - trim_amt;
+                    clear trim_amt
+                end
+                loc_z_min = double(loc_z_min);
+                loc_z_max = double(loc_z_max);
+                clear src_z_min src_z_max
                         
                 %Isolate the pixels immediately around the spot
-                spot_data = RNAUtils.isolateSpotData(cell_img_nobkg, my_spot.x, my_spot.y, my_spot.z, xy_rad, z_rad);
+                spot_data = ImageUtils.isolateSpotData(cell_img_nobkg, my_spot.x, my_spot.y, my_spot.z, xy_rad, z_rad);
                 
                 spot_filtered = NaN(xydim, xydim, zdim);
-                for z = 1:zdim
+                for z = loc_z_min:loc_z_max
                     spot_bkg(z) = sum(sum(immultiply(spot_data(:,:,z),double(b_filters.A)),1))./sum(b_filters.A(:));
                     spot_filtered(:,:,z) = immultiply(spot_data(:,:,z),double(b_filters.B)); %Not used? Is this a bug?
                     spot_filtered(:,:,z) = round(immultiply(spot_data(:,:,z),double(b_filters.C))./1);
                 end
+                clear spot_data
                 
                 %Try to fit Gaussian to spot
-                gparams_vec = RNAQuant.genGaussFitParamVector(2, 3, 1, double(max(spot_filtered(:))));
+                filtMax = max(double(spot_filtered), [], 'all', 'omitnan');
+                gparams_vec = RNAQuant.genGaussFitParamVector(2, 3, 1, filtMax);
                 %[mxX, mxY] = meshgrid(1:1:xydim);
                 options = optimset('Display', 'none','MaxFunEvals', 200,'MaxIter', 200,'TolX', 1E-9);
+                clear filtMax
                 
                 gauss_sim = NaN(xydim, xydim, zdim);
                 fitted_params = NaN(5,zdim);
-                for z = 1:zdim
+                for z = loc_z_min:loc_z_max
                     slice_filtered = double(spot_filtered(:,:,z));
                     slice_scaled = slice_filtered ./ max(slice_filtered(:));
                     %slice_scaled = im2bw(slice_scaled,0.5);
@@ -715,6 +745,7 @@ classdef RNAQuant
                     catch
                         axis_ratios(z) = NaN;
                     end
+                    clear slice_scaled iprops
                     
                     lb = [2 2 gparams_vec(GPARAM_S1) gparams_vec(GPARAM_A_1DIM)];
                     ub = [xydim-2 xydim-2  gparams_vec(GPARAM_S1) 5*gparams_vec(GPARAM_A_1DIM)] + 0.001;
@@ -734,9 +765,11 @@ classdef RNAQuant
                         xydim, xydim, resparams(GPARAM_MU1), resparams(GPARAM_MU2), ...
                         resparams(GPARAM_S1), resparams(GPARAM_S2), resparams(GPARAM_A_2DIM));
                     fitted_params(:,z) = resparams;
-                    fitted_params(GPARAM_MU1,z) = fitted_params(GPARAM_MU1,z) + my_spot.x - xy_rad;
-                    fitted_params(GPARAM_MU2,z) = fitted_params(GPARAM_MU2,z) + my_spot.y - xy_rad;
+                    fitted_params(GPARAM_MU1,z) = fitted_params(GPARAM_MU1,z) + double(my_spot.x) - xy_rad;
+                    fitted_params(GPARAM_MU2,z) = fitted_params(GPARAM_MU2,z) + double(my_spot.y) - xy_rad;
+                    clear slice_filtered lb ub resparams
                 end
+                clear gparams_vec options
                 
                 %Save some data to the return struct
                 my_cell.spots(s) = my_cell.spots(s).saveFittedParamsFromVector(fitted_params);
@@ -762,6 +795,7 @@ classdef RNAQuant
                     spot_params.rFit = spot_params.yFWHM./spot_params.xFWHM;
                 end
                 spot_params.back = spot_bkg(z_mid);
+                clear gauss_sim spot_filtered spot_bkg
                 
                 %NOTE: In Gregor & Ben's code this is scaled to nm
                 %using the voxel size.
@@ -775,67 +809,113 @@ classdef RNAQuant
                     ./(spot_params.TotExpInt.^2));
                 
                 %Determine a z position for the Gaussian
+                inclCount = double(loc_z_max - loc_z_min + 1);
                 %1. Using x width
-                [~,minidx] = min(fitted_params(GPARAM_S1,:));
-                if (minidx > 1 & minidx < 5)
+                [~,minidx] = min(fitted_params(GPARAM_S1, :), [], 'all', 'omitnan');
+                if (minidx > loc_z_min & minidx < loc_z_max)
                     df_params = double([1 3 2 0.67 0.3]);
                     lb = [0 0 0 0 0]; % lower bounds for finding the gaussian width
                     ub = [10 10 10 10 10] + 0.001; % upper bounds for finding the gaussian width
-                    z_vec = 1:5;
+                    z_vec = double(1:inclCount);
                     options = optimset('Display', 'none','MaxFunEvals', 200,'MaxIter', 200,'TolX', 1E-9); % fit conditions
-                    [df_params] = lsqcurvefit(@RNAQuant.Defoc4Order_Vec, df_params, z_vec, fitted_params(GPARAM_S1,:), lb, ub, options);
-                    z_vec = [1:0.01:5];
+                    warning('off', 'all');
+                    [df_params] = lsqcurvefit(@RNAQuant.Defoc4Order_Vec, df_params, z_vec, fitted_params(GPARAM_S1, loc_z_min:loc_z_max), lb, ub, options);
+                    warning('on', 'all');
+                    z_vec = 1:0.01:inclCount;
                     tempvec = df_params(DEFOC_PARAM_WO) .* sqrt(1 + ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^2 + ...
                         df_params(DEFOC_PARAM_A) .* ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^3 + ...
                         df_params(DEFOC_PARAM_B) .* ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^4 );
                     [~,minidx] = min(tempvec);
-                    spot_params.zxfit = z_vec(minidx); %gm1
+                    spot_params.zxfit = z_vec(minidx) + loc_z_min - 1; %gm1
+                    spot_params.zxfitDFParams = df_params;
+                    clear options df_params lb ub z_vec tempvec
                 else
                     spot_params.zxfit = NaN; %gm1
+                    spot_params.zxfitDFParams = [];
                 end
+                clear minidx
                 
                 %2. Using y width
-                [~,minidx] = min(fitted_params(GPARAM_S2,:));
-                if (minidx > 1 & minidx < 5)
+                [~,minidx] = min(fitted_params(GPARAM_S2, :), [], 'all', 'omitnan');
+                if (minidx > loc_z_min & minidx < loc_z_max)
                     df_params = double([1 3 2 0.67 0.3]);
                     lb = [0 0 0 0 0]; % lower bounds for finding the gaussian width
                     ub = [10 10 10 10 10] + 0.001; % upper bounds for finding the gaussian width
-                    z_vec = 1:5;
+                    z_vec = double(1:1:inclCount);
                     options = optimset('Display', 'none','MaxFunEvals', 200,'MaxIter', 200,'TolX', 1E-9); % fit conditions
-                    [df_params] = lsqcurvefit(@RNAQuant.Defoc4Order_Vec, df_params, z_vec, fitted_params(GPARAM_S2,:), lb, ub, options);
-                    z_vec = 1:0.01:5;
+                    warning('off', 'all');
+                    [df_params] = lsqcurvefit(@RNAQuant.Defoc4Order_Vec, df_params, z_vec, fitted_params(GPARAM_S2, loc_z_min:loc_z_max), lb, ub, options);
+                    warning('on', 'all');
+                    z_vec = 1:0.01:inclCount;
                     tempvec = df_params(DEFOC_PARAM_WO) .* sqrt(1 + ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^2 + ...
                         df_params(DEFOC_PARAM_A) .* ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^3 + ...
                         df_params(DEFOC_PARAM_B) .* ((z_vec - df_params(DEFOC_PARAM_C)) ./ df_params(DEFOC_PARAM_D)).^4 );
                     [~,minidx] = min(tempvec);
-                    spot_params.zyfit = z_vec(minidx); %gm2
+                    spot_params.zyfit = z_vec(minidx) + loc_z_min - 1; %gm2
+                    spot_params.zyfitDFParams = df_params;
+                    clear options df_params lb ub z_vec tempvec
                 else
                     spot_params.zyfit = NaN; %gm2
+                    spot_params.zyfitDFParams = [];
                 end
+                clear minidx
                 
                 %3. Using intensity
-                [~,maxidx] = max(fitted_params(GPARAM_A_2DIM,:));
-                if (maxidx > 1 & maxidx < 5)
-                    p3 = polyfit([1:5], fitted_params(GPARAM_A_2DIM,:), 4);
-                    tempvec = 1:0.01:5;
-                    [~,maxidx] = max(polyval(p3,tempvec));
-                    %spot_params.zqFit = max(diff(diff(polyval(p3,tempvec),2)));
-                    spot_params.zqFit = max(diff(polyval(p3,tempvec),2)); %I think this was a typo
-                    spot_params.zint = tempvec(maxidx);
+                [~,maxidx] = max(fitted_params(GPARAM_A_2DIM, :), [], 'all', 'omitnan');
+                if (maxidx > loc_z_min & maxidx < loc_z_max)
+                    polyx = double(1:1:inclCount);
+                    warning('off', 'all');
+                    pfit = polyfit(polyx, fitted_params(GPARAM_A_2DIM, loc_z_min:loc_z_max), 4);
+                    warning('on', 'all');
+                    polyx = 1:0.01:inclCount;
+                    polyy = polyval(pfit,polyx);
+                    [~,maxidx] = max(polyy);
+                    %spot_params.zqFit = max(diff(diff(polyval(pfit,tempvec),2)));
+                    spot_params.zqFit = max(diff(polyval(pfit,polyx),2)); %I think this was a typo
+                    spot_params.zint = polyx(maxidx) + loc_z_min - 1;
+                    spot_params.zintP4Amp = polyy(maxidx);
+                    spot_params.zintP4Params = pfit;
+                    clear inclCount polyx pfit polyy
                 else
                     spot_params.zint = NaN; %gm3
                     spot_params.zqFit = NaN; %r1
+                    spot_params.zintP4Amp = NaN;
+                    spot_params.zintP4Params = [];
                 end
+                clear inclCount maxidx
                 
-                spot_params.zrel = mean([spot_params.zxfit spot_params.zyfit spot_params.zint], 'all', 'omitnan');
-                spot_params.zstd = std([spot_params.zxfit spot_params.zyfit spot_params.zint], 0, 'all', 'omitnan');
+                zfitsvec = [spot_params.zxfit spot_params.zyfit spot_params.zint];
+                zfitsvec_pass = ~isnan(zfitsvec);
                 spot_params.zinit = my_spot.z;
-                spot_params.zabs = spot_params.zrel + my_spot.z - z_mid;
-
-                if isnan(spot_params.zabs)
+                if nnz(zfitsvec_pass) > 0
+                    spot_params.zrel = mean(zfitsvec, 'all', 'omitnan');
+                    spot_params.zstd = std(zfitsvec, 0, 'all', 'omitnan');
+                    spot_params.zabs = spot_params.zrel + my_spot.z - z_mid;
+                else
                     spot_params.zabs = spot_params.zinit;
+                    spot_params.zstd = NaN;
+                    spot_params.zrel = 3;
                 end
-                
+                clear zfitsvec zfitsvec_pass
+
+                %Estimated amplitude and pass flag
+                if ~isnan(spot_params.zqFit)
+                    spot_params.zqFitPass = (spot_params.zqFit < 0);
+                    spot_params.zamp = spot_params.zintP4Amp;
+                else
+                    spot_params.zamp = max(fitted_params(GPARAM_A_2DIM, loc_z_min:loc_z_max), [], 'all', 'omitnan');
+                end
+
+                %Estimate z gaussian parameters
+                if ~isnan(spot_params.zrel)
+                    %Get z gauss fit parameters
+                    z_rel_adj = spot_params.zrel - loc_z_min + 1;
+                    gslices = my_cell.spots(s).gfit_slices;
+                    [spot_params.zgw, spot_params.zgAmpFit] = RNASpot.zFitGauss(z_rel_adj, gslices(loc_z_min:loc_z_max));
+                    clear z_rel_adj gslices
+                end
+                clear loc_z_min loc_z_max
+
                 %Check if nuclear RNA, and calculate related
                 %properties.
                 mu1_mid = round(fitted_params(GPARAM_MU1,z_mid));
@@ -850,6 +930,7 @@ classdef RNAQuant
                 
                 my_cell.spots(s).gauss_fit = spot_params;
                 my_cell.spots(s) = my_cell.spots(s).sumFromGaussFit();
+                clear my_spot fitted_params spot_params
             end
         end
         

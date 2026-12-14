@@ -19,7 +19,8 @@ classdef Coloc
             inputStruct.thA = 0;
             inputStruct.thB = 0;
             inputStruct.randomSeed = NaN;
-            inputStruct.simMaskCutoff = 0.9;
+            inputStruct.simMaskStrat = RNASim.MASK_STRAT_RAD;
+            inputStruct.simMaskCutoff = 1.5;
             inputStruct.brightStDevs = 2;
 
             inputStruct.tryRadii = []; %Assumed to be in pixels/voxels
@@ -169,6 +170,7 @@ classdef Coloc
                 simParamsA = RNASim.genSpotGroupGenParamStruct();
                 simParamsA.randomSeed = inputStruct.randomSeed;
                 simParamsA.zAdj = inputStruct.zxRatio;
+                simParamsA.simMaskStrat = inputStruct.simMaskStrat;
                 simParamsA.simMaskCutoff = inputStruct.simMaskCutoff;
                 simParamsA.filterDups = ~inputStruct.ignoreDups;
                 simParamsA.brightStDevs = inputStruct.brightStDevs;

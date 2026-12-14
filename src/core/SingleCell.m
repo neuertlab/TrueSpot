@@ -978,7 +978,9 @@ classdef SingleCell
                 'xfit' 'yfit' 'xgw' 'ygw' 'xFWHM' 'yFWHM' ...
                 'expMInt' 'fitMInt' 'TotExpInt' 'TotFitInt' ...
                 'r' 'rFit' 'back' 'xsem' 'ysem' 'zxfit' 'zyfit' ...
-                'zint' 'zrel' 'zabs' 'zstd' 'zqFit' ...
+                'zint' 'zrel' 'zabs' 'zstd' 'zqFit' 'zqFitPass' 'zamp' ...
+                'zgw' 'zgAmpFit' 'zintP4Amp'...
+                'zxfitDFParams' 'zyfitDFParams' 'zintP4Params' ...
                 'nucRNA' 'cytoRNA' 'distRNA' 'szNUC' ...
                 'xabsloc' 'yabsloc' 'normdist' 'nucR'};
 
@@ -987,7 +989,9 @@ classdef SingleCell
                 'single' 'single' 'single' 'single' 'single' 'single'...
                 'uint32' 'single' 'uint32' 'single' ...
                 'single' 'single' 'single' 'single' 'single' 'single' 'single' ...
-                'single' 'single' 'single' 'single' 'single'...
+                'single' 'single' 'single' 'single' 'single' 'logical' 'single' ...
+                'single' 'single' 'single'...
+                'cell' 'cell' 'cell' ...
                 'logical' 'logical' 'single' 'single' ...
                 'single' 'single' 'single' 'single'};
         end
@@ -1094,6 +1098,13 @@ classdef SingleCell
             spotTable{:, 'zabs'} = single([fits.zabs]');
             spotTable{:, 'zstd'} = single([fits.zstd]');
             spotTable{:, 'zqFit'} = single([fits.zqFit]');
+            spotTable{:, 'zqFitPass'} = [fits.zqFitPass]';
+            spotTable{:, 'zamp'} = single([fits.zamp]');
+            spotTable{:, 'zgw'} = single([fits.zgw]');
+            spotTable{:, 'zgAmpFit'} = single([fits.zgAmpFit]');
+            %spotTable{:, 'zxfitDFAmp'} = single([fits.zxfitDFAmp]');
+            %spotTable{:, 'zyfitDFAmp'} = single([fits.zyfitDFAmp]');
+            spotTable{:, 'zintP4Amp'} = single([fits.zintP4Amp]');
             spotTable{:, 'nucRNA'} = [fits.nucRNA]';
             spotTable{:, 'cytoRNA'} = [fits.cytoRNA]';
             spotTable{:, 'distRNA'} = single([fits.distRNA]');
@@ -1102,6 +1113,17 @@ classdef SingleCell
             spotTable{:, 'yabsloc'} = single([fits.yabsloc]');
             spotTable{:, 'normdist'} = single([fits.normdist]');
             spotTable{:, 'nucR'} = single([fits.nucR]');
+
+            for s = 1:alloc
+                spotFit = fits(s);
+                dummyCell = cell(1,1);
+                dummyCell{1} = spotFit.zxfitDFParams;
+                spotTable{s, 'zxfitDFParams'} = dummyCell;
+                dummyCell{1} = spotFit.zyfitDFParams;
+                spotTable{s, 'zyfitDFParams'} = dummyCell;
+                dummyCell{1} = spotFit.zintP4Params;
+                spotTable{s, 'zintP4Params'} = dummyCell;
+            end
         end
 
         %%

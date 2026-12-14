@@ -2,6 +2,11 @@
 %%
 
 classdef RNASim
+
+    properties (Constant)
+        MASK_STRAT_APROP = 0;
+        MASK_STRAT_RAD = 1;
+    end
     
     methods (Static)
 
@@ -39,9 +44,11 @@ classdef RNASim
 
             %Misc
             paramStruct.randomSeed = NaN;
-            paramStruct.zAdj = 1.0;
-            paramStruct.simMaskCutoff = 0.5;
             paramStruct.filterDups = false;
+            paramStruct.zAdj = 1.0;
+
+            paramStruct.simMaskStrat = RNASim.MASK_STRAT_APROP;
+            paramStruct.simMaskCutoff = 0.5;
         end
 
         %----------------------------- Spot Image Gen -----------------------------
@@ -131,6 +138,43 @@ classdef RNASim
         end
 
         %%
+        function sim_spot_mask = maskSimSpot(sim_spot, strat, cutoffParam, center_local, zxRatio)
+            if (strat == RNASim.MASK_STRAT_APROP)
+                sim_spot_mask = (sim_spot >= (cutoffParam .* A));
+            elseif (strat == RNASim.MASK_STRAT_RAD)
+                dims = struct();
+                dims.x = size(sim_spot, 2);
+                dims.y = size(sim_spot, 1);
+                dims.z = size(sim_spot, 3);
+                sim_spot_mask = RNASim.genRadiusMask(dims, center_local, cutoffParam, zxRatio);
+            else
+                sim_spot_mask = false(size(sim_spot));
+            end
+        end
+
+        %%
+        function center_local = rnasim_internal_centerCell2Local(genSpotTable, row, sim_spot)
+            
+            X = size(sim_spot, 2);
+            Y = size(sim_spot, 1);
+            Z = size(sim_spot, 3);
+
+            radx = floor((X - 1) ./ 2);
+            rady = floor((Y - 1) ./ 2);
+            radz = floor((Z - 1) ./ 2);
+
+            corner = struct();
+            corner.x = double(genSpotTable{row, 'xinit'}) - radx;
+            corner.y = double(genSpotTable{row, 'yinit'}) - rady;
+            corner.z = double(genSpotTable{row, 'zinit'}) - radz;
+
+            center_local = struct();
+            center_local.x = genSpotTable{row, 'center_x'} - corner.x + 1;
+            center_local.y = genSpotTable{row, 'center_y'} - corner.y + 1;
+            center_local.z = genSpotTable{row, 'center_z'} - corner.z + 1;
+        end
+
+        %%
         function [genSpotTable, simData, simMask] = rnasim_internal_renderSingleKnown(spotGenParams, spotTable, allSpotFits, i, spotPos, genSpotTable, simData, simMask)
             spotFits = allSpotFits{i};
             xy_rad = floor(spotTable{i, 'xFWHM'} .* 2);
@@ -157,14 +201,20 @@ classdef RNASim
             %Trim z fits, if needed.
             Z = size(simData, 3);
             spotFits = RNASpot.trimFitStack(c_z, Z, spotFits);
+            loczmu = double(spotTable{i, 'zrel'});
+            if (c_z < 3)
+                loczmu = loczmu - (3 - double(c_z));
+            end
 
             %calculate zgw
-            [zgw, A] = RNASpot.adjustZFitParams(spotGenParams.zAdj, spotFits);
+            [zgw, A] = RNASpot.adjustZFitParams(loczmu, spotFits);
             genSpotTable{spotPos, 'zgw'} = zgw;
             genSpotTable{spotPos, 'amplitude'} = A;
 
             %SimMask
-            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
+                spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, c_x, c_y, c_z);
         end
 
@@ -211,7 +261,9 @@ classdef RNASim
             simData = RNASim.addSimSpotToImage(sim_spot, simData, i_x, i_y, i_z);
 
             %SimMask
-            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
+                spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
         end
 
@@ -251,7 +303,9 @@ classdef RNASim
             simData = RNASim.addSimSpotToImage(sim_spot, simData, i_x, i_y, i_z);
 
             %SimMask
-            sim_spot_mask = (sim_spot >= (spotGenParams.simMaskCutoff .* A));
+            center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
+                spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
         end
         
@@ -429,8 +483,12 @@ classdef RNASim
             figure(1); clf;
             imshow(simProj, []);
 
-            maskProj = max(simMask, [], 3, 'omitnan');
+            [cmin, cmax] = ImageUtils.autoPickRawContrastRange(simData);
             figure(2); clf;
+            imshow(simProj, [cmin cmax]);
+
+            maskProj = max(simMask, [], 3, 'omitnan');
+            figure(3); clf;
             imshow(maskProj, []);
             clear simProj maskProj
 

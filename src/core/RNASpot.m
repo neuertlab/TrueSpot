@@ -155,13 +155,14 @@ classdef RNASpot
         end
 
         %%
-        function [zgw, A] = adjustZFitParams(z_adj, gfit_slices)
+        function [zgw, A] = zFitGauss(z_mu_rel, gfit_slices)
             %NOTE: Quant seems to always generate 5 slices fits regardless
             %of init_z (ie. if init_z is 1, fit 3 correlates to the
             %original slice 1 and fits 1-2 are dummies fit to all-zeros.
             %These should be pruned before calling...
 
-            %z_adj is the fitted z center (z_rel in table)
+            %z_mu_rel is the fitted z center (z_rel in table)
+            zgw = NaN; A = NaN;
 
             %zdim = size(gfit_slices,2);
             amps = [gfit_slices.A];
@@ -171,10 +172,25 @@ classdef RNASpot
                 nextSlice = amaxIdx + 1;
             end
             yb = amps(nextSlice);
-            den = log(ya ./ yb) .* 2;
-            da = (amaxIdx - z_adj) ^ 2;
-            db = (nextSlice - z_adj) ^ 2;
+            lyrat = log(ya / yb);
+
+            den = lyrat * 2;
+            da = (amaxIdx - z_mu_rel) ^ 2;
+            db = (nextSlice - z_mu_rel) ^ 2;
             num = db - da;
+
+            %If signs of num and den do not match, then z_adj is probably
+            %not a good estimate of the actual maximum. Return NaN.
+            %(Maybe later retry a fit)
+            if (den == 0)
+                return;
+            end
+            if (den > 0) & (num < 0)
+                return;
+            end
+            if (den < 0) & (num > 0)
+                return;
+            end
 
             zgw = sqrt(num ./ den);
             
