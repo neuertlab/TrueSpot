@@ -1315,6 +1315,15 @@ classdef RNAQuant
             end
             clear img_bkg_dbl;
             b_filters = RNAQuant.generateGaussianBFilters(xydim);
+
+            %~~~~~ DEBUG! ~~~~~
+            % figure(1); clf;
+            % mp = max(img_clean, [], 3, 'omitnan');
+            % imshow(mp, []);
+            % figure(2); clf;
+            % mp = max(img_use_dbl, [], 3, 'omitnan');
+            % imshow(mp, []);
+            % clear mp
             
             %We can just do these cell by cell.
             cell_count = size(quant_struct.cell_rna_data,2);

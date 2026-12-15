@@ -21,6 +21,7 @@ classdef Coloc
             inputStruct.randomSeed = NaN;
             inputStruct.simMaskStrat = RNASim.MASK_STRAT_RAD;
             inputStruct.simMaskCutoff = 1.5;
+            inputStruct.simMaskISnap = true;
             inputStruct.brightStDevs = 2;
 
             inputStruct.tryRadii = []; %Assumed to be in pixels/voxels
@@ -80,8 +81,8 @@ classdef Coloc
                 hitBool = (combo_table{:, 'SpotA'} == i);
                 if nnz(hitBool) > 0
                     subset = combo_table(hitBool, :);
-                    radVal = tryRadii(j);
                     for j = 1:radCount
+                        radVal = tryRadii(j);
                         countsA(i,j) = nnz(subset{:, 'dist3'} <= radVal);
                     end
                 end
@@ -91,8 +92,8 @@ classdef Coloc
                 hitBool = (combo_table{:, 'SpotB'} == i);
                 if nnz(hitBool) > 0
                     subset = combo_table(hitBool, :);
-                    radVal = tryRadii(j);
                     for j = 1:radCount
+                        radVal = tryRadii(j);
                         countsB(i,j) = nnz(subset{:, 'dist3'} <= radVal);
                     end
                 end
@@ -158,6 +159,9 @@ classdef Coloc
                 myCellMask = (inputStruct.cellMask == c);
                 myNucMask = and(myCellMask, inputStruct.nucMask);
                 myCytoMask = and(myCellMask, ~inputStruct.nucMask);
+                %Trim to cell box
+                myNucMask = cellObjA.isolateCellBox(myNucMask);
+                myCytoMask = cellObjA.isolateCellBox(myCytoMask);
 
                 %Generate signal masks
                 % simParamsA = cellObjA.getCloudSpotSimParams(...
@@ -172,6 +176,7 @@ classdef Coloc
                 simParamsA.zAdj = inputStruct.zxRatio;
                 simParamsA.simMaskStrat = inputStruct.simMaskStrat;
                 simParamsA.simMaskCutoff = inputStruct.simMaskCutoff;
+                simParamsA.simMaskISnap = inputStruct.simMaskISnap;
                 simParamsA.filterDups = ~inputStruct.ignoreDups;
                 simParamsA.brightStDevs = inputStruct.brightStDevs;
                 simParamsA.globalSingleInt = inputStruct.quantResA.globalSingleInt;
@@ -188,12 +193,12 @@ classdef Coloc
 
                 %Update signal mask to cover all cloud area
                 if ~isempty(cellObjA.clouds)
-                    cloudLbl = cellObjA.getLabeledCloudMask(obj);
+                    cloudLbl = cellObjA.getLabeledCloudMask();
                     simMaskA = or(simMaskA, cloudLbl > 0);
                     clear cloudLbl
                 end
                 if ~isempty(cellObjB.clouds)
-                    cloudLbl = cellObjB.getLabeledCloudMask(obj);
+                    cloudLbl = cellObjB.getLabeledCloudMask();
                     simMaskB = or(simMaskB, cloudLbl > 0);
                     clear cloudLbl
                 end
@@ -211,11 +216,30 @@ classdef Coloc
                 spotMtxB(:,3) = genSpotTableB{:, 'center_z'};
                 clear spotCount
 
-                coord1A = sub2ind([Y X Z], spotMtxA(:,2), spotMtxA(:,1), spotMtxA(:,3));
-                coord1B = sub2ind([Y X Z], spotMtxB(:,2), spotMtxB(:,1), spotMtxB(:,3));
+                %Flag nuclear spots
+                spotMtxA_i(:,1) = RNAUtils.roundAndClampMulti(spotMtxA(:,1), 1, X);
+                spotMtxA_i(:,2) = RNAUtils.roundAndClampMulti(spotMtxA(:,2), 1, Y);
+                spotMtxA_i(:,3) = RNAUtils.roundAndClampMulti(spotMtxA(:,3), 1, Z);
+                spotMtxB_i(:,1) = RNAUtils.roundAndClampMulti(spotMtxB(:,1), 1, X);
+                spotMtxB_i(:,2) = RNAUtils.roundAndClampMulti(spotMtxB(:,2), 1, Y);
+                spotMtxB_i(:,3) = RNAUtils.roundAndClampMulti(spotMtxB(:,3), 1, Z);
+                coord1A = sub2ind([Y X Z], spotMtxA_i(:,2), spotMtxA_i(:,1), spotMtxA_i(:,3));
+                coord1B = sub2ind([Y X Z], spotMtxB_i(:,2), spotMtxB_i(:,1), spotMtxB_i(:,3));
                 isNucA = myNucMask(coord1A);
                 isNucB = myNucMask(coord1B);
-                clear coord1A coord1B
+                clear coord1A coord1B spotMtxA_i spotMtxB_i
+
+                %!!! DEBUG !!!
+                % rDat = uint8(simMaskA) .* 255.0;
+                % gDat = uint8(simMaskB) .* 255.0;
+                % bDat = uint8(myNucMask) .* 255.0;
+                % rgbTest = uint8(zeros(Y, X, 3));
+                % rgbTest(:,:,1) = max(rDat, [], 3, 'omitnan');
+                % rgbTest(:,:,2) = max(gDat, [], 3, 'omitnan');
+                % rgbTest(:,:,3) = max(bDat, [], 3, 'omitnan');
+                % figure(4); clf;
+                % imshow(rgbTest);
+                % clear rDat gDat bDat rgbTest
 
                 %Run min dists/counts at for full cell
                 cellColocRes.fullCell.mindistsA = Coloc.findMinSignalDist(spotMtxA, simMaskB, inputStruct.zxRatio);
@@ -223,7 +247,7 @@ classdef Coloc
                 cellColocRes.fullCell.mindistsB = Coloc.findMinSignalDist(spotMtxB, simMaskA, inputStruct.zxRatio);
                 %cellColocRes.fullCell.mindistsB = cellColocRes.fullCell.mindistsB .* inputStruct.nmPerXYPix;
                 [cellColocRes.fullCell.countsA, cellColocRes.fullCell.countsB] = ...
-                    countSpotsWithinRadii(spotMtxA, spotMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                    Coloc.countSpotsWithinRadii(spotMtxA, spotMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
                 cellColocRes.fullCell.spotMtxA = spotMtxA;
                 cellColocRes.fullCell.spotMtxB = spotMtxB;
 
@@ -231,14 +255,14 @@ classdef Coloc
                 cellColocRes.cyto.noSignalA = (nnz(~isNucA) < 1);
                 cellColocRes.cyto.noSignalB = (nnz(~isNucB) < 1);
                 if ~cellColocRes.cyto.noSignalA & ~cellColocRes.cyto.noSignalB
-                    spotSubMtxA = spotMtxA(~isNucA);
-                    spotSubMtxB = spotMtxB(~isNucB);
+                    spotSubMtxA = spotMtxA(~isNucA, :);
+                    spotSubMtxB = spotMtxB(~isNucB, :);
                     simSubMaskA = and(myCytoMask, simMaskA);
                     simSubMaskB = and(myCytoMask, simMaskB);
                     cellColocRes.cyto.mindistsA = Coloc.findMinSignalDist(spotSubMtxA, simSubMaskB, inputStruct.zxRatio);
                     cellColocRes.cyto.mindistsB = Coloc.findMinSignalDist(spotSubMtxB, simSubMaskA, inputStruct.zxRatio);
                     [cellColocRes.cyto.countsA, cellColocRes.cyto.countsB] = ...
-                        countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                        Coloc.countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
                     cellColocRes.cyto.spotMtxA = spotSubMtxA;
                     cellColocRes.cyto.spotMtxB = spotSubMtxB;
                     clear spotSubMtxA spotSubMtxB simSubMaskA simSubMaskB
@@ -248,14 +272,14 @@ classdef Coloc
                 cellColocRes.nuc.noSignalA = (nnz(isNucA) < 1);
                 cellColocRes.nuc.noSignalB = (nnz(isNucB) < 1);
                 if ~cellColocRes.nuc.noSignalA & ~cellColocRes.nuc.noSignalB
-                    spotSubMtxA = spotMtxA(isNucA);
-                    spotSubMtxB = spotMtxB(isNucB);
+                    spotSubMtxA = spotMtxA(isNucA, :);
+                    spotSubMtxB = spotMtxB(isNucB, :);
                     simSubMaskA = and(myNucMask, simMaskA);
                     simSubMaskB = and(myNucMask, simMaskB);
                     cellColocRes.nuc.mindistsA = Coloc.findMinSignalDist(spotSubMtxA, simSubMaskB, inputStruct.zxRatio);
                     cellColocRes.nuc.mindistsB = Coloc.findMinSignalDist(spotSubMtxB, simSubMaskA, inputStruct.zxRatio);
                     [cellColocRes.nuc.countsA, cellColocRes.nuc.countsB] = ...
-                        countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
+                        Coloc.countSpotsWithinRadii(spotSubMtxA, spotSubMtxB, inputStruct.tryRadii, inputStruct.zxRatio);
                     cellColocRes.nuc.spotMtxA = spotSubMtxA;
                     cellColocRes.nuc.spotMtxB = spotSubMtxB;
                     clear spotSubMtxA spotSubMtxB simSubMaskA simSubMaskB
@@ -555,13 +579,13 @@ classdef Coloc
             clear gres cres cellResSub
 
             %Apply smoothing filter and repeat
-            chnbkg_r = RNAUtils.applyLocalBackgroundFilter(chDatRed);
-            chnbkg_g = RNAUtils.applyLocalBackgroundFilter(chDatGreen);
-            [paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_r);
-            [paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_g);
+            chsm_r = RNAUtils.applySmoothFilter(chDatRed);
+            chsm_g = RNAUtils.applySmoothFilter(chDatGreen);
+            [paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax] = ImageUtils.autoPickRawContrastRange(chsm_r);
+            [paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax] = ImageUtils.autoPickRawContrastRange(chsm_g);
 
-            chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_r);
-            chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_g);
+            chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chsm_r);
+            chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chsm_g);
             [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, false, returnDataPoints);
             globalRes.lmSmooth = gres;
             for c = 1:cellCount
@@ -571,8 +595,8 @@ classdef Coloc
             end
             clear gres cres cellResSub
 
-            chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_r, paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax);
-            chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_g, paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax);
+            chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chsm_r, paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax);
+            chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chsm_g, paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax);
             [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true, returnDataPoints);
             globalRes.lmSmoothCLim = gres;
             for c = 1:cellCount

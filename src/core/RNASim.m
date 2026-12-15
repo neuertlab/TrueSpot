@@ -49,6 +49,7 @@ classdef RNASim
 
             paramStruct.simMaskStrat = RNASim.MASK_STRAT_APROP;
             paramStruct.simMaskCutoff = 0.5;
+            paramStruct.simMaskISnap = true; %Snap center to integer coords
         end
 
         %----------------------------- Spot Image Gen -----------------------------
@@ -196,23 +197,51 @@ classdef RNASim
             midfit = spotFits(3);
             genSpotTable{spotPos, 'center_x'} = midfit.mu1;
             genSpotTable{spotPos, 'center_y'} = midfit.mu2;
-            genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + single(c_z);
-            
-            %Trim z fits, if needed.
-            Z = size(simData, 3);
-            spotFits = RNASpot.trimFitStack(c_z, Z, spotFits);
-            loczmu = double(spotTable{i, 'zrel'});
-            if (c_z < 3)
-                loczmu = loczmu - (3 - double(c_z));
+            if isnan(spotTable{i, 'zrel'}) | (spotTable{i, 'zrel'} < 1)
+                genSpotTable{spotPos, 'center_z'} = single(genSpotTable{spotPos, 'zinit'});
+            else
+                genSpotTable{spotPos, 'center_z'} = spotTable{i, 'zrel'} - 3 + single(c_z);
             end
 
-            %calculate zgw
-            [zgw, A] = RNASpot.adjustZFitParams(loczmu, spotFits);
-            genSpotTable{spotPos, 'zgw'} = zgw;
-            genSpotTable{spotPos, 'amplitude'} = A;
+            %Get z falloff and fit amplitude
+            %Just use a gaussian fit for now even though Poly4 is used
+            %originally? Just because it's easier here.
+            if RNAUtils.isTableVariable(spotTable, 'zamp')
+                zamp = spotTable{i, 'zamp'};
+                genSpotTable{spotPos, 'zgw'} = spotTable{i, 'zgw'};
+                genSpotTable{spotPos, 'amplitude'} = spotTable{i, 'zamp'};
+                if isnan(zamp)
+                    genSpotTable{spotPos, 'amplitude'} = spotTable{i, 'fitMInt'};
+                end
+                clear zamp
+            else
+                %Trim z fits, if needed.
+                Z = size(simData, 3);
+                spotFits = RNASpot.trimFitStack(c_z, Z, spotFits);
+                loczmu = double(spotTable{i, 'zrel'});
+                if (c_z < 3)
+                    loczmu = loczmu - (3 - double(c_z));
+                end
+
+                %try gaussian fit based on previous z fit
+                [zgw, A] = RNASpot.zFitGauss(loczmu, spotFits);
+                genSpotTable{spotPos, 'zgw'} = zgw;
+                genSpotTable{spotPos, 'amplitude'} = A;
+
+                if isnan(zgw)
+                    %Fit failed. Just use table value for amp
+                    genSpotTable{spotPos, 'amplitude'} = spotTable{i, 'fitMInt'};
+                end
+                clear Z A zgw
+            end
 
             %SimMask
             center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            if spotGenParams.simMaskISnap
+                center_local.x = RNAUtils.roundAndClamp(center_local.x, 1, size(sim_spot, 2));
+                center_local.y = RNAUtils.roundAndClamp(center_local.y, 1, size(sim_spot, 1));
+                center_local.z = RNAUtils.roundAndClamp(center_local.z, 1, size(sim_spot, 3));
+            end
             sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
                 spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, c_x, c_y, c_z);
@@ -262,6 +291,11 @@ classdef RNASim
 
             %SimMask
             center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            if spotGenParams.simMaskISnap
+                center_local.x = RNAUtils.roundAndClamp(center_local.x, 1, size(sim_spot, 2));
+                center_local.y = RNAUtils.roundAndClamp(center_local.y, 1, size(sim_spot, 1));
+                center_local.z = RNAUtils.roundAndClamp(center_local.z, 1, size(sim_spot, 3));
+            end
             sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
                 spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
@@ -304,6 +338,11 @@ classdef RNASim
 
             %SimMask
             center_local = RNASim.rnasim_internal_centerCell2Local(genSpotTable, spotPos, sim_spot);
+            if spotGenParams.simMaskISnap
+                center_local.x = RNAUtils.roundAndClamp(center_local.x, 1, size(sim_spot, 2));
+                center_local.y = RNAUtils.roundAndClamp(center_local.y, 1, size(sim_spot, 1));
+                center_local.z = RNAUtils.roundAndClamp(center_local.z, 1, size(sim_spot, 3));
+            end
             sim_spot_mask = RNASim.maskSimSpot(sim_spot, ...
                 spotGenParams.simMaskStrat, spotGenParams.simMaskCutoff, center_local, spotGenParams.zAdj);
             simMask = RNASim.addSimMaskToImage(sim_spot_mask, simMask, i_x, i_y, i_z);
@@ -358,7 +397,7 @@ classdef RNASim
                 if ~isempty(pixPool) & (nnz(pixPool) > 0)
                     [~, mxidx] = max(pixPool, [], 'all', 'omitnan');
                     %Convert back to 3d coords
-                    [c_y, c_x, c_z] = ind2sub(mxidx);
+                    [c_y, c_x, c_z] = ind2sub([Y X Z], mxidx);
                     clear mxidx
 
                     %Add subpixel jitter
@@ -478,20 +517,6 @@ classdef RNASim
                 clear sint
             end
 
-            %!!!!!!!!!!!!!!!!! DEBUG !!!!!!!!!!!!!!!!!
-            simProj = max(simData, [], 3, 'omitnan');
-            figure(1); clf;
-            imshow(simProj, []);
-
-            [cmin, cmax] = ImageUtils.autoPickRawContrastRange(simData);
-            figure(2); clf;
-            imshow(simProj, [cmin cmax]);
-
-            maskProj = max(simMask, [], 3, 'omitnan');
-            figure(3); clf;
-            imshow(maskProj, []);
-            clear simProj maskProj
-
             %Clouds
             if ~isempty(cellObj.clouds)
                 cloudCount = size(cellObj.clouds, 2);
@@ -514,12 +539,30 @@ classdef RNASim
                     cloudData(y0:y1, x0:x1, z0:z1) = myCloud.cloud_data;
                     cloudMask(y0:y1, x0:x1, z0:z1) = myCloud.cloud_mask;
 
-                    [cloudSpotTable, simData, simMask] = RNASim.reconCloudSpots(cloudMask, cloudData, spotGenParams);
+                    cloudSpotCount = ceil(myCloud.total_intensity ./ spotGenParams.singleIntensity);
+                    spotGenParams.spotCount = cloudSpotCount;
+                    [cloudSpotTable, simCloudData, simCloudMask] = RNASim.reconCloudSpots(cloudMask, cloudData, spotGenParams);
                     if ~isempty(cloudSpotTable)
                         genSpotTable = [genSpotTable; cloudSpotTable];
+                        simData = simData + simCloudData;
+                        simMask = or(simMask, simCloudMask);
                     end
                 end
             end
+
+            %!!!!!!!!!!!!!!!!! DEBUG !!!!!!!!!!!!!!!!!
+            % simProj = max(simData, [], 3, 'omitnan');
+            % figure(1); clf;
+            % imshow(simProj, []);
+            % 
+            % [cmin, cmax] = ImageUtils.autoPickRawContrastRange(simData);
+            % figure(2); clf;
+            % imshow(simProj, [cmin cmax]);
+            % 
+            % maskProj = max(simMask, [], 3, 'omitnan');
+            % figure(3); clf;
+            % imshow(maskProj, []);
+            % clear simProj maskProj
         end
 
         %----------------------------- Cloud reconstruction -----------------------------
@@ -594,8 +637,9 @@ classdef RNASim
                                 spotGenParams, cloudSpots, cloudFits, i, simData, simMask, cloudData);
                             spotGenParams.spotCount = scTotal;
                             spotEnd = spotPos + subSpotCount - 1;
-                            genSpotTable(spotPos:spotEnd) = subSpotTable;
+                            genSpotTable(spotPos:spotEnd, :) = subSpotTable;
                             remainingSpots = remainingSpots - subSpotCount;
+                            spotPos = spotPos + subSpotCount;
                             clear scTotal subSpotCount subSpotTable spotEnd
                         else
                             %Render as single as-is
@@ -620,7 +664,7 @@ classdef RNASim
 
                 [~, mxidx] = max(diff, [], 'all', 'omitnan');
                 %Convert back to 3d coords
-                [c_y, c_x, c_z] = ind2sub(mxidx);
+                [c_y, c_x, c_z] = ind2sub([Y X Z], mxidx);
                 clear mxidx
 
                 %Add subpixel jitter

@@ -73,7 +73,9 @@ classdef SingleCell
         end
         
         %%
-        function obj = findBoundaries(obj, cell_mask, nuc_mask)
+        function obj = findBoundaries(obj, cell_mask, nuc_mask, xy_border)
+            if nargin < 4; xy_border = 4; end
+
             X = size(cell_mask,2);
             Y = size(cell_mask,1);
             Z = obj.dim_z; %One or both may be either 2D or 3D
@@ -98,10 +100,10 @@ classdef SingleCell
                 widx = 3; hidx = 4;
             end
                 
-            X0 = round(cell_box(1)) - 4;
-            Y0 = round(cell_box(2)) - 4;
-            X1 = round(cell_box(1)+ cell_box(widx)) + 4;
-            Y1 = round(cell_box(2)+ cell_box(hidx)) + 4;
+            X0 = round(cell_box(1)) - xy_border;
+            Y0 = round(cell_box(2)) - xy_border;
+            X1 = round(cell_box(1)+ cell_box(widx)) + xy_border;
+            Y1 = round(cell_box(2)+ cell_box(hidx)) + xy_border;
                 
             if X0 < 1; X0 = 1; end
             if Y0 < 1; Y0 = 1; end
@@ -677,21 +679,32 @@ classdef SingleCell
                     cloudSpotSimParams.brightnessThreshold = globalBrightTh;
                 end
 
+                if RNAUtils.isTableVariable(localTable, 'zamp')
+                    spotamps = localTable{:, 'zamp'};
+                    zampnan = isnan(spotamps);
+                    spotamps(zampnan) = localTable{zampnan, 'fitMInt'};
+                    clear zampnan
+                else
+                    spotamps = localTable{:, 'fitMInt'};
+                end
+
                 isTooBright = (spotints >= cloudSpotSimParams.brightnessThreshold);
                 normCount = nnz(~isTooBright);
                 if normCount > 0
                     normSpots = spotints(~isTooBright);
                     cloudSpotSimParams.singleIntensity = median(normSpots, 'all', 'omitnan');
 
-                    cloudSpotSimParams.meanPeak = mean(normSpots, 'all', 'omitnan');
-                    cloudSpotSimParams.stdPeak = std(normSpots, 0, 'all', 'omitnan');
-                    clear normSpots
+                    normSpotAmps = spotamps(~isTooBright);
+                    cloudSpotSimParams.meanPeak = mean(normSpotAmps, 'all', 'omitnan');
+                    cloudSpotSimParams.stdPeak = std(normSpotAmps, 0, 'all', 'omitnan');
+                    clear normSpots normSpotAmps
                 else
                     cloudSpotSimParams.singleIntensity = globalSingleInt;
                     
-                    cloudSpotSimParams.meanPeak = allMean;
-                    cloudSpotSimParams.stdPeak = allStd;
+                    cloudSpotSimParams.meanPeak = mean(spotamps, 'all', 'omitnan');
+                    cloudSpotSimParams.stdPeak = std(spotamps, 0, 'all', 'omitnan');
                 end
+                clear spotamps
 
                 xgw = localTable{:, 'xgw'};
                 ygw = localTable{:, 'ygw'};

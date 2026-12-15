@@ -182,6 +182,15 @@ classdef RNAUtils
             if val < minVal; val = minVal; end
             if val > maxVal; val = maxVal; end
         end
+
+        %%
+        function vals = roundAndClampMulti(vals, minVal, maxVal)
+            vals = round(vals);
+            tooLow = vals < minVal;
+            vals(tooLow) = minVal;
+            tooHigh = vals > maxVal;
+            vals(tooHigh) = maxVal;
+        end
         
         %%
         function auc_value = calculateAUC(x, y)
@@ -496,12 +505,12 @@ classdef RNAUtils
         end
 
         %%
-        function imgNoBkg = applyLocalBackgroundFilter(imgIn, nSize)
+        function imgSmooth = applySmoothFilter(imgIn, nSize)
             %From RNAQuant.RNAProcess3DimFast
             if nargin < 2; nSize = 20; end
 
             if isempty(imgIn)
-                imgNoBkg = [];
+                imgSmooth = [];
                 return;
             end
 
@@ -522,10 +531,10 @@ classdef RNAUtils
             X = size(imgIn, 2);
             Y = size(imgIn, 1);
             Z = size(imgIn, 3);
-            imgNoBkg = zeros(Y, X, Z);
+            imgSmooth = zeros(Y, X, Z);
             for z = 1:Z
                 z_raw = img_dpcleaned(:,:,z);
-                imgNoBkg(:,:,z) = medfilt2(z_raw, [winY winX]); 
+                imgSmooth(:,:,z) = medfilt2(z_raw, [winY winX]); 
             end
         end
 
