@@ -139,7 +139,7 @@ classdef Coloc
                 inputStruct.quantResB, inputStruct.ignoreDups, inputStruct.thB);
 
             for c = 1:cellCount
-                cellColocRes = qcolocRes(c);
+                cellColocRes = Coloc.genQuantSpotColocResultsCellStruct();
 
                 %Fetch quant data
                 cellObjA = inputStruct.quantResA.cell_rna_data(c);
@@ -343,6 +343,8 @@ classdef Coloc
             resStruct.lmRawCLim = Coloc.genICLMResultsStruct();
             resStruct.lmSmooth = Coloc.genICLMResultsStruct();
             resStruct.lmSmoothCLim = Coloc.genICLMResultsStruct();
+            resStruct.lmBkgSub = Coloc.genICLMResultsStruct();
+            resStruct.lmBkgSubCLim = Coloc.genICLMResultsStruct();
         end
 
         %%
@@ -353,6 +355,8 @@ classdef Coloc
             chStruct.climMax = NaN;
             chStruct.smclimMin = NaN;
             chStruct.smclimMax = NaN;
+            chStruct.nbkgclimMin = NaN;
+            chStruct.nbkgclimMax = NaN;
             %chStruct.bkgLevel = NaN;
             %chStruct.bkgLevelSmooth = NaN;
         end
@@ -602,6 +606,34 @@ classdef Coloc
             for c = 1:cellCount
                 cellResSub = cellRes(c);
                 cellResSub.lmSmoothCLim = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
+
+            %Subtract smoothed image from raw, and repeat
+            chnbkg_r = double(chDatRed) - chsm_r;
+            chnbkg_g = double(chDatGreen) - chsm_g;
+            [paramInfo.chRed.nbkgclimMin, paramInfo.chRed.nbkgclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_r);
+            [paramInfo.chGreen.nbkgclimMin, paramInfo.chGreen.nbkgclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_g);
+
+            chdatRedRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_r);
+            chdatGreenRS = ImageUtils.linearRescaleTo01FullRange(chnbkg_g);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, false, returnDataPoints);
+            globalRes.lmBkgSub = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmBkgSub = cres(c);
+                cellRes(c) = cellResSub;
+            end
+            clear gres cres cellResSub
+            
+            chdatRedRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_r, paramInfo.chRed.nbkgclimMin, paramInfo.chRed.nbkgclimMax);
+            chdatGreenRS = ImageUtils.linearRescaleTo01ContrastRange(chnbkg_g, paramInfo.chGreen.nbkgclimMin, paramInfo.chGreen.nbkgclimMax);
+            [gres, cres] = Coloc.coloc_internal_doICLMOnScaledData(chdatRedRS, chdatGreenRS, cellMask, nucMask, paramInfo, true, returnDataPoints);
+            globalRes.lmBkgSubCLim = gres;
+            for c = 1:cellCount
+                cellResSub = cellRes(c);
+                cellResSub.lmBkgSubCLim = cres(c);
                 cellRes(c) = cellResSub;
             end
             clear gres cres cellResSub
