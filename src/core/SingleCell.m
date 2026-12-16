@@ -536,6 +536,7 @@ classdef SingleCell
                 if nnz(cloudKeep) > 0
                     cloudList = cloudList(cloudKeep);
                     cloudInts = [cloudList.total_intensity];
+                    keepCount = size(cloudList, 2);
 
                     %Redo spots, omitting spots marked as part of clouds
                     if(totalSpots > 0)
@@ -567,16 +568,20 @@ classdef SingleCell
 
                     %Try to get target count from clouds.
                     cloudNuc = [cloudList.is_nuc];
-                    cloudTooBright = cloudInts >= brightnessThreshold;
+                    cloudTooBright = (cloudInts >= brightnessThreshold);
                     cloudCounts = round(cloudInts ./ singleIntensity);
 
                     obj.nucCloud = obj.nucCloud + sum(cloudCounts(cloudNuc));
                     obj.nucNascentCloud = obj.nucNascentCloud + sum(cloudCounts(cloudNuc & cloudTooBright));
                     obj.cytoCloud = obj.cytoCloud + sum(cloudCounts(~cloudNuc));
 
-                    for j = 1:totalClouds
-                        obj.clouds(j).nascent_flag = cloudTooBright(j);
+                    %Put back in keep list
+                    for j = 1:keepCount
+                        cloudList(j).nascent_flag = cloudTooBright(j);
                     end
+
+                    %Save back to object
+                    obj.clouds(cloudKeep) = cloudList;
                 end
             else
                 obj.nucCloud = obj.nucCount;
