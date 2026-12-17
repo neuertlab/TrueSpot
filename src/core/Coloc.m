@@ -369,6 +369,8 @@ classdef Coloc
 
             paramStruct.bkgFilterTh = 0.0005;
             paramStruct.bkgStdFactor = 10;
+            paramStruct.localSmoothRad = 5;
+            paramStruct.bkgSmoothRad = 20;
         end
 
         %%
@@ -583,8 +585,8 @@ classdef Coloc
             clear gres cres cellResSub
 
             %Apply smoothing filter and repeat
-            chsm_r = RNAUtils.applySmoothFilter(chDatRed);
-            chsm_g = RNAUtils.applySmoothFilter(chDatGreen);
+            chsm_r = RNAUtils.applySmoothFilter(chDatRed, paramInfo.localSmoothRad);
+            chsm_g = RNAUtils.applySmoothFilter(chDatGreen, paramInfo.localSmoothRad);
             [paramInfo.chRed.smclimMin, paramInfo.chRed.smclimMax] = ImageUtils.autoPickRawContrastRange(chsm_r);
             [paramInfo.chGreen.smclimMin, paramInfo.chGreen.smclimMax] = ImageUtils.autoPickRawContrastRange(chsm_g);
 
@@ -610,7 +612,9 @@ classdef Coloc
             end
             clear gres cres cellResSub
 
-            %Subtract smoothed image from raw, and repeat
+            %Subtract re-smoothed image from raw, and repeat
+            chsm_r = RNAUtils.applySmoothFilter(chDatRed, paramInfo.bkgSmoothRad);
+            chsm_g = RNAUtils.applySmoothFilter(chDatGreen, paramInfo.bkgSmoothRad);
             chnbkg_r = double(chDatRed) - chsm_r;
             chnbkg_g = double(chDatGreen) - chsm_g;
             [paramInfo.chRed.nbkgclimMin, paramInfo.chRed.nbkgclimMax] = ImageUtils.autoPickRawContrastRange(chnbkg_r);
